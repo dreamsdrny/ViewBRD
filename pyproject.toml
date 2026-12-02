@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "view-brd"
+version = "0.6.0"
+description = "Standalone PCB viewer: Python + C++ with integrated GPL Allegro parser"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["PySide6>=6.8,<7", "shapely>=2.1,<3"]
+
+[project.scripts]
+view-brd = "viewbrd.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ziglang==0.13.0", "pyinstaller>=6.16,<7", "ruff>=0.14,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/viewbrd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

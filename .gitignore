@@ -1,48 +1,9 @@
-# 打包/构建产物
+.venv/
+__pycache__/
+.pytest_cache/
 build/
 dist/
-*.spec.bak
-
-# Python
-__pycache__/
-*.py[cod]
+release/
+.ruff_cache/
 *.egg-info/
-.venv/
-venv/
-
-# 编辑器 / 系统
-.vscode/
-.idea/
-Thumbs.db
-desktop.ini
-
-# 回归测试的临时夹具（正常写在系统临时目录里；临时目录不可写时会被迫写在当前目录）
-_rg_*.gbr
-_rg_*.drl
-egv_test_*/
-l1p
-l1pb
-l4p
-l8pt
-
-# Rust 原生内核: Cargo 构建产物与编译好的扩展都不入库
-# （干净检出时自动回退纯 Python；要加速就按 README 本地 cargo build）
-rust/gerber_core/target/
-rust/gerber_core/gerber_core.pyd
-rust/viewer_core/target/
-qt-viewer/build/
-qt-viewer/build-*/
-.tools/
-*.rlib
-*.rmeta
-
-# 工具链/沙箱在当前目录留下的临时目录（低完整性进程写不进 %TEMP% 时会产生）
-.dsh-acl-recovery/
-pip-build-tracker-*/
-pip-ephem-wheel-cache-*/
-pip-install-*/
-tmp*/
-
-# 本地工具/调试日志
-aqtinstall.log
-debug.log
+*.log

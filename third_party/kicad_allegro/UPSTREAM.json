@@ -1,0 +1,62 @@
+{
+  "project": "KiCad",
+  "url": "https://github.com/KiCad/kicad-source-mirror",
+  "revision": "4f2695149356f0b451602e613ff7ff40aa041d0f",
+  "files": [
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_db.cpp",
+      "local": "convert\\allegro_db.cpp",
+      "sha256": "a97f306a89f4a69603bb9b35a64998ca53f9866bf9278c3d8d3f1e3db0088670"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_db.h",
+      "local": "convert\\allegro_db.h",
+      "sha256": "99fb190b26c3eedbace38b638e4ed090ec0e7cb37f937c204a234a1fc74d9d56"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_parser.cpp",
+      "local": "convert\\allegro_parser.cpp",
+      "sha256": "b0fa0b9283af15f9036283124475f35323147fd45de2a263e7c5286a2d62c81d"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_parser.h",
+      "local": "convert\\allegro_parser.h",
+      "sha256": "acd6f0b8c0ea1cbdf17780339889fcd11b639f73b12409452b71ee123bddd4cb"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_pcb_structs.h",
+      "local": "convert\\allegro_pcb_structs.h",
+      "sha256": "8ce98f4812f31fc07d12413006070740658ce844c0382accc6d6b59126ce4c86"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/convert/allegro_stream.h",
+      "local": "convert\\allegro_stream.h",
+      "sha256": "3c4f3eb80a7218bad0d4a77638178aff833bb118f5c8f4e060c99152d384c009"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/FORMAT.md",
+      "local": "FORMAT.md",
+      "sha256": "709e4966984ba1bc60c840a263a7fdfc8da545ee0994ecf37c51477bb3e6401b"
+    },
+    {
+      "upstream": "pcbnew/pcb_io/allegro/allegro_builder.cpp",
+      "local": "allegro_builder.cpp",
+      "sha256": "b24c2a697876bc4ba609ea81085c6648f32d901b089a38b857b6ce5423930d53"
+    },
+    {
+      "upstream": "AUTHORS.txt",
+      "local": "AUTHORS.txt",
+      "sha256": "115d1c47bd10de8368b49925515995cf936eead053bbd6ad464c1f5fc20ebc2f"
+    },
+    {
+      "upstream": "LICENSE",
+      "local": "LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "upstream": "LICENSE.GPLv3",
+      "local": "LICENSE.GPLv3",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    }
+  ]
+}
