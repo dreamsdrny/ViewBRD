@@ -56,7 +56,7 @@ def main(argv=None):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Evan.Evan_View")
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
-    app.setWindowIcon(QIcon(str(resource_file("evan.ico"))))
+    app.setWindowIcon(QIcon(str(resource_file("Cedric.ico"))))
     app.setStyle("Fusion")
     configure_fonts(app)
     app.setStyleSheet(STYLE)

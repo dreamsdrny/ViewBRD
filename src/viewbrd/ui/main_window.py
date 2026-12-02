@@ -77,7 +77,7 @@ class MainWindow(QMainWindow):
         self.measure_worker = None
         self.measurements = []
         self.setWindowTitle(f"{APP_NAME} · PCB 查看器")
-        self.setWindowIcon(QIcon(str(resource_file("evan.ico"))))
+        self.setWindowIcon(QIcon(str(resource_file("Cedric.ico"))))
         self.resize(1600, 960)
         self.setAcceptDrops(True)
         self.canvas = BoardCanvas(renderer)

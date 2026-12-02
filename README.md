@@ -1,6 +1,6 @@
 # Evan_View — PCB 只读查看器
 
-**v0.6.0**：参考 Cadence 操作方式的左侧层控制、眼睛开关、Alt 单层查看、逐层对象显示矩阵、内外铜层快捷选择，以及 Evan_View 名称与 `evan.ico` 图标。使用说明和设计取舍见 [Evan_View 0.6](docs/evan-view-0.6.md)。内部 Python 包及 JSON 协议保留 ViewBRD 名称以保持兼容。
+**v0.6.0**：参考 Cadence 操作方式的左侧层控制、眼睛开关、Alt 单层查看、逐层对象显示矩阵、内外铜层快捷选择，以及 Evan_View 名称与 `Cedric.ico` 图标。使用说明和设计取舍见 [Evan_View 0.6](docs/evan-view-0.6.md)。内部 Python 包及 JSON 协议保留 ViewBRD 名称以保持兼容。
 
 - 本机运行：`dist/Evan_View/Evan_View.exe`。
 - 便携包：`release/Evan_View-0.6.0-windows-x64.zip`，整包解压，双击 `Evan_View.exe`，不能只复制 EXE。

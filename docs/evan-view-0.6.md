@@ -2,7 +2,7 @@
 
 ## 安装和启动
 
-便携包 `Evan_View-0.6.0-windows-x64.zip` 整包解压后双击 `Evan_View.exe`。不需要 Python、Cadence、KiCad 或许可证；必须保留 `_internal` 目录。窗口、任务栏与 EXE 使用 `evan.ico`，产品显示名称为 Evan_View。内部包、缓存目录和 JSON 协议保留原名，避免破坏已有文件兼容性。
+便携包 `Evan_View-0.6.0-windows-x64.zip` 整包解压后双击 `Evan_View.exe`。不需要 Python、Cadence、KiCad 或许可证；必须保留 `_internal` 目录。窗口、任务栏与 EXE 使用 `Cedric.ico`，产品显示名称为 Evan_View。内部包、缓存目录和 JSON 协议保留原名，避免破坏已有文件兼容性。
 
 ## 参考附图实现的控制
 

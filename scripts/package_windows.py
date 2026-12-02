@@ -125,7 +125,7 @@ def main():
             "开发文档.md",
             ".gitignore",
             "启动查看器.bat",
-            "evan.ico",
+            "Cedric.ico",
         )
     ]
     for directory in source_roots:

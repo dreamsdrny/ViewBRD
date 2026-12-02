@@ -7,3 +7,4 @@ release/
 .ruff_cache/
 *.egg-info/
 *.log
+.memsearch/
