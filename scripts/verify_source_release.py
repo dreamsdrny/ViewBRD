@@ -26,7 +26,7 @@ def main():
         "archive",
         nargs="?",
         type=Path,
-        default=ROOT / f"release/Evan_View-{VERSION}-source.zip",
+        default=ROOT / f"release/Qiao_Layout-{VERSION}-source.zip",
     )
     args = parser.parse_args()
     base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Temp/opencode"
@@ -40,7 +40,7 @@ def main():
             ):
                 raise RuntimeError("Unsafe source archive member")
             archive.extractall(temporary)
-        roots = list(Path(temporary).glob("Evan_View-*-source"))
+        roots = list(Path(temporary).glob("Qiao_Layout-*-source"))
         if len(roots) != 1:
             raise RuntimeError("Unexpected source archive layout")
         source = roots[0]

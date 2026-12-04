@@ -18,7 +18,9 @@ from .branding import APP_NAME
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Evan_View standalone PCB viewer")
+    parser = argparse.ArgumentParser(
+        description="Qiao_Layout standalone PCB layout prototype"
+    )
     parser.add_argument("file", nargs="?", help="Allegro BRD / KiCad PCB / PCB JSON")
     parser.add_argument(
         "--screenshot", help="Save a screenshot and exit for smoke tests"
@@ -35,6 +37,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--display-self-test", help="Run the GUI layer-control release self-test"
+    )
+    parser.add_argument(
+        "--layout-self-test", help="Run editable layout/project release self-test"
     )
     args = parser.parse_args(argv)
     if args.inspection_self_test:
@@ -53,7 +58,9 @@ def main(argv=None):
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Evan.Evan_View")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "Qiao.Qiao_Layout"
+        )
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setWindowIcon(QIcon(str(resource_file("Cedric.ico"))))
@@ -71,10 +78,41 @@ def main(argv=None):
         return 1
     window = MainWindow(
         renderer,
-        restore_session=not bool(args.screenshot),
-        report_errors=not bool(args.screenshot),
+        restore_session=not bool(
+            args.screenshot or args.display_self_test or args.layout_self_test
+        ),
+        report_errors=not bool(
+            args.screenshot or args.display_self_test or args.layout_self_test
+        ),
     )
     window.show()
+    if args.layout_self_test:
+        from .layout_check import run_layout_check
+
+        def check_layout(ok=True):
+            code = 0
+            try:
+                if not ok:
+                    raise RuntimeError("Layout input import failed")
+                run_layout_check(window, args.layout_self_test)
+            except Exception:
+                logging.exception("Layout self-test failed")
+                code = 5
+            if window.layout_editor.editor:
+                window.layout_editor.editor.mark_saved()
+            window.close()
+            app.exit(code)
+
+        if args.file:
+            window.loadFinished.connect(
+                lambda ok: QTimer.singleShot(100, lambda: check_layout(ok))
+            )
+            QTimer.singleShot(
+                0, lambda: window.start_open(args.file, refresh=args.refresh)
+            )
+        else:
+            QTimer.singleShot(100, check_layout)
+        return app.exec()
     if args.display_self_test:
         from .display_check import run_display_check
 

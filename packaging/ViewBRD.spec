@@ -31,8 +31,8 @@ analysis = Analysis(
               "PySide6.QtPdf", "PySide6.QtMultimedia"], noarchive=False,
 )
 pyz = PYZ(analysis.pure)
-exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name="Evan_View",
+exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name="Qiao_Layout",
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
           console=False, disable_windowed_traceback=False,
            icon=str(root / "Cedric.ico"), version=str(root / "packaging/version_info.txt"))
-collection = COLLECT(exe, analysis.binaries, analysis.datas, strip=False, upx=False, name="Evan_View")
+collection = COLLECT(exe, analysis.binaries, analysis.datas, strip=False, upx=False, name="Qiao_Layout")

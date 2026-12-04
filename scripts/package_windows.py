@@ -68,7 +68,7 @@ def main():
             "PyInstaller",
             "--noconfirm",
             "--distpath",
-            str(ROOT / "dist"),
+            str(ROOT / f"dist/{VERSION}"),
             "--workpath",
             str(ROOT / "build/pyinstaller"),
             str(ROOT / "packaging/ViewBRD.spec"),
@@ -76,15 +76,21 @@ def main():
         cwd=ROOT,
         check=True,
     )
-    bundle = ROOT / "dist/Evan_View"
-    if not (bundle / "Evan_View.exe").is_file():
-        raise RuntimeError("PyInstaller did not produce Evan_View.exe")
+    bundle = ROOT / f"dist/{VERSION}/Qiao_Layout"
+    if not (bundle / "Qiao_Layout.exe").is_file():
+        raise RuntimeError("PyInstaller did not produce Qiao_Layout.exe")
     (bundle / "使用说明.txt").write_text(
-        f"Evan_View {VERSION} Windows x64 便携版\n\n"
-        "双击 Evan_View.exe，打开或拖入 BRD / KiCad PCB / PCB JSON。\n"
-        "左侧眼睛图标控制图层；Alt+单击或双击单层查看；Objects & Areas 方格控制各层对象。\n"
+        f"Qiao_Layout {VERSION} Windows x64 便携版\n\n"
+        "双击 Qiao_Layout.exe，打开或拖入 BRD / KiCad PCB / PCB JSON / .evpcb。\n"
+        "左侧板层/对象矩阵分页；眼睛控制图层；Alt+单击或双击单层查看。\n"
+        "全局全开/全关/上次可恢复显示开关；矩阵支持方向键和空格；右侧 Find 仅过滤拾取。\n"
         "Views 选择顶/底/所有层；颜色、不透明度可调，恢复默认显示可清除对象过滤。\n"
-        "详见 _internal/docs/evan-view-0.6.md。\n"
+        "Ctrl+E 开启 Layout，拖动元件，R 旋转；Ctrl+Z/Y 撤销/重做；Ctrl+S 保存 .evpcb 工程。\n"
+        "T 基础45度布线，先选层/网络/线宽，两次点击提交；Esc 取消；Delete 仅删除新增走线。\n"
+        "不写回原生 BRD；既有走线/铜区不会跟随布局、不会重新填铜，没有 DRC/推挤/自动布线。\n"
+        "Layout 菜单：表面开窗/铜区/盲埋孔。开窗支持圆半径（如0.5mm）、矩形和自定义轮廓。\n"
+        "铜区可按宽高缩放（保留孔洞）；盲埋孔指定网络、起止铜层、焊盘及钻孔直径。\n"
+        "详见 _internal/docs/qiao-layout-0.9.md。\n"
         "不需要安装 Python、Cadence 或 KiCad；必须保留整个目录和 _internal。\n"
         "源码与教程在同版本 source.zip；运行包内文档位于 _internal/docs。\n"
         "原板只读。负片铜层/槽孔/复杂焊盘仍有限制，不能用于制造签核。\n"
@@ -139,9 +145,9 @@ def main():
     version = VERSION
     release = ROOT / "release"
     release.mkdir(exist_ok=True)
-    source_zip = release / f"Evan_View-{version}-source.zip"
-    portable_zip = release / f"Evan_View-{version}-windows-x64.zip"
-    zip_paths(source_zip, ROOT, source_paths, prefix=f"Evan_View-{version}-source/")
+    source_zip = release / f"Qiao_Layout-{version}-source.zip"
+    portable_zip = release / f"Qiao_Layout-{version}-windows-x64.zip"
+    zip_paths(source_zip, ROOT, source_paths, prefix=f"Qiao_Layout-{version}-source/")
     zip_paths(portable_zip, bundle.parent, bundle.rglob("*"))
     manifests = []
     for path in (portable_zip, source_zip):
@@ -152,11 +158,11 @@ def main():
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
-    (release / f"Evan_View-{version}-SHA256SUMS.txt").write_text(
+    (release / f"Qiao_Layout-{version}-SHA256SUMS.txt").write_text(
         "\n".join(f"{item['sha256']}  {item['file']}" for item in manifests) + "\n",
         encoding="utf-8",
     )
-    (release / f"Evan_View-{version}-manifest.json").write_text(
+    (release / f"Qiao_Layout-{version}-manifest.json").write_text(
         json.dumps(
             {
                 "version": version,
@@ -168,7 +174,7 @@ def main():
         ),
         encoding="utf-8",
     )
-    print(f"Executable: {bundle / 'Evan_View.exe'}")
+    print(f"Executable: {bundle / 'Qiao_Layout.exe'}")
     print(f"Portable: {portable_zip}")
     print(f"Corresponding source: {source_zip}")
 

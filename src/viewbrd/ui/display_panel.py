@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSlider,
-    QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QStyledItemDelegate,
+    QStyle,
 )
 
 from ..services.display import ALL_TYPES, OBJECT_TYPES, TYPE_BITS, layer_category
@@ -46,6 +47,11 @@ class VisibilityDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
         painter.save()
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(option.rect, QColor("#316b91"))
+        if option.state & QStyle.StateFlag.State_HasFocus:
+            painter.setPen(QPen(QColor("#a8d8ff"), 1, Qt.PenStyle.DotLine))
+            painter.drawRect(option.rect.adjusted(1, 1, -2, -2))
         rect = option.rect.adjusted(8, 6, -8, -6)
         size = min(rect.width(), rect.height(), 14)
         rect.setSize(rect.size().boundedTo(option.rect.size()))
@@ -70,6 +76,19 @@ class VisibilityDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class ObjectMatrix(QTableWidget):
+    """Use one toggle path for mouse and keyboard; never edit Qt check states."""
+
+    toggleRequested = Signal(int, int)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.toggleRequested.emit(self.currentRow(), self.currentColumn())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class DisplayPanel(QWidget):
     presetRequested = Signal(str)
     masksChanged = Signal(object)
@@ -86,6 +105,24 @@ class DisplayPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(5)
+        global_row = QHBoxLayout()
+        global_row.addWidget(QLabel("全局显示"))
+        self.last_button = None
+        for text, mode in [("全开", "all"), ("全关", "none"), ("上次", "last")]:
+            button = QPushButton(text)
+            button.setToolTip(
+                "恢复上一次显示操作前的图层及对象开关"
+                if mode == "last"
+                else "切换全部图层和对象开关；不改变颜色和不透明度"
+            )
+            button.clicked.connect(
+                lambda checked=False, mode=mode: self.presetRequested.emit(mode)
+            )
+            if mode == "last":
+                self.last_button = button
+                button.setEnabled(False)
+            global_row.addWidget(button)
+        layout.addLayout(global_row)
         views = QHBoxLayout()
         views.addWidget(QLabel("Views · 视图"))
         self.views = QComboBox()
@@ -101,17 +138,17 @@ class DisplayPanel(QWidget):
         self.views.activated.connect(self.choose_view)
         views.addWidget(self.views, 1)
         layout.addLayout(views)
-        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.control_tabs = QTabWidget()
         layer_group = QGroupBox("Layers · 板层")
         layer_layout = QVBoxLayout(layer_group)
         layer_layout.setContentsMargins(6, 8, 6, 4)
         category_row = QHBoxLayout()
         category_row.setSpacing(3)
         for key, text in [
-            ("signals", "Signals"),
-            ("planes", "Planes"),
-            ("masks", "Masks"),
-            ("other", "Other"),
+            ("signals", "信号"),
+            ("planes", "平面"),
+            ("masks", "阻焊/钢网"),
+            ("other", "其他"),
         ]:
             button = QToolButton()
             button.setText(text)
@@ -124,7 +161,7 @@ class DisplayPanel(QWidget):
             category_row.addWidget(button)
             self.categories[key] = button
         dielectric = QToolButton()
-        dielectric.setText("Dielectrics")
+        dielectric.setText("介质")
         dielectric.setEnabled(False)
         dielectric.setToolTip("当前二维导入器不提供介质厚度/材料几何，不创建虚构层。")
         category_row.addWidget(dielectric)
@@ -137,7 +174,7 @@ class DisplayPanel(QWidget):
         self.layers.setObjectName("layerTree")
         self.layers.setHeaderLabels(["显示 / 层名称", "对象", "分类"])
         self.layers.setRootIsDecorated(False)
-        self.layers.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.layers.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.layers.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in (1, 2):
             self.layers.header().setSectionResizeMode(
@@ -145,7 +182,7 @@ class DisplayPanel(QWidget):
             )
         layer_layout.addWidget(self.layers, 1)
         buttons = QHBoxLayout()
-        for label, mode in [("全开", "all"), ("全关", "none"), ("仅当前层", "solo")]:
+        for label, mode in [("外层", "outer"), ("内层", "inner"), ("仅当前层", "solo")]:
             button = QPushButton(label)
             button.clicked.connect(
                 lambda checked=False, mode=mode: self.presetRequested.emit(mode)
@@ -157,7 +194,7 @@ class DisplayPanel(QWidget):
         hint = QLabel("Alt+单击 / 双击：单层显示（保留板框）")
         hint.setObjectName("displayHint")
         layer_layout.addWidget(hint)
-        self.splitter.addWidget(layer_group)
+        self.control_tabs.addTab(layer_group, "板层 / Layers")
 
         objects_group = QGroupBox("Objects & Areas · 按层控制对象")
         object_layout = QVBoxLayout(objects_group)
@@ -178,30 +215,33 @@ class DisplayPanel(QWidget):
                 self.global_buttons[kind] = button
                 row.addWidget(button)
             object_layout.addLayout(row)
-        self.matrix = QTableWidget(0, len(OBJECT_TYPES) + 1)
+        self.matrix = ObjectMatrix(0, len(OBJECT_TYPES) + 1)
         self.matrix.setObjectName("objectMatrix")
         self.matrix.setHorizontalHeaderLabels(
             ["Layer / All"] + [entry[1] for entry in OBJECT_TYPES]
         )
         self.matrix.verticalHeader().hide()
         self.matrix.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.matrix.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.matrix.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.matrix.setItemDelegate(VisibilityDelegate(self.matrix))
         self.matrix.verticalHeader().setDefaultSectionSize(25)
         self.matrix.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
         for column, (_, label, chinese) in enumerate(OBJECT_TYPES, 1):
-            self.matrix.setColumnWidth(column, 31)
+            self.matrix.setColumnWidth(column, 32)
             self.matrix.horizontalHeaderItem(column).setToolTip(f"{label} · {chinese}")
         self.matrix.cellClicked.connect(self.click_cell)
+        self.matrix.toggleRequested.connect(self.click_cell)
+        self.matrix.setAccessibleName("逐层对象显示矩阵")
+        self.matrix.setToolTip(
+            "单击或方向键定位后按空格切换；Alt+单击仅显示此层此类对象"
+        )
         object_layout.addWidget(self.matrix, 1)
         groups = QHBoxLayout()
-        for label, mode in [("Outer Layers", "outer"), ("Inner Layers", "inner")]:
+        for label, mode in [("所有板层", "layers-all"), ("关闭板层", "layers-none")]:
             button = QPushButton(label)
-            button.setToolTip(
-                "只显示外侧两铜层 / 内部铜层，同时保留板框；不推断过孔跨度"
-            )
+            button.setToolTip("仅切换板层，不改变逐层对象开关")
             button.clicked.connect(
                 lambda checked=False, mode=mode: self.presetRequested.emit(mode)
             )
@@ -213,9 +253,8 @@ class DisplayPanel(QWidget):
         help_text.setObjectName("displayHint")
         help_text.setWordWrap(True)
         object_layout.addWidget(help_text)
-        self.splitter.addWidget(objects_group)
-        self.splitter.setSizes([300, 270])
-        layout.addWidget(self.splitter, 1)
+        self.control_tabs.addTab(objects_group, "对象矩阵 / Objects")
+        layout.addWidget(self.control_tabs, 1)
 
         appearance = QGroupBox("Appearance · 当前选中层")
         appearance_layout = QVBoxLayout(appearance)
@@ -261,6 +300,11 @@ class DisplayPanel(QWidget):
         self.board = board
         self.masks = {layer.id: ALL_TYPES for layer in board.layers}
         self.counts = Counter((obj.layer, obj.kind) for obj in board.objects)
+        # A new design must not inherit list-only filters from the previous PCB.
+        self.layer_search.clear()
+        for button in self.categories.values():
+            button.setChecked(True)
+        self.last_button.setEnabled(False)
         for index, layer in enumerate(board.layers):
             item = self.layers.topLevelItem(index)
             item.setText(0, f"{index + 1:02d}  {layer.name}")
@@ -297,7 +341,10 @@ class DisplayPanel(QWidget):
         self.matrix.blockSignals(True)
         for column, (kind, label, chinese) in enumerate(OBJECT_TYPES, 1):
             bit = TYPE_BITS[kind]
-            states = [bool(mask & bit) for mask in self.masks.values()]
+            lids = [
+                layer.id for layer in self.board.layers if self.counts[(layer.id, kind)]
+            ]
+            states = [bool(self.masks[lid] & bit) for lid in lids]
             for row in range(len(self.board.layers) + 1):
                 layer = self.board.layers[row - 1] if row else None
                 exists = (
@@ -309,7 +356,9 @@ class DisplayPanel(QWidget):
                 )
                 item = QTableWidgetItem()
                 item.setFlags(
-                    Qt.ItemFlag.ItemIsEnabled if exists else Qt.ItemFlag.NoItemFlags
+                    (Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    if exists
+                    else Qt.ItemFlag.NoItemFlags
                 )
                 item.setData(Qt.ItemDataRole.UserRole, exists)
                 if exists:
@@ -329,8 +378,13 @@ class DisplayPanel(QWidget):
                 )
                 self.matrix.setItem(row, column, item)
             button = self.global_buttons[kind]
-            button.setChecked(all(states))
-            button.setEnabled(any(k == kind for _, k in self.counts))
+            button.setChecked(bool(states) and all(states))
+            button.setProperty(
+                "partial", bool(states) and any(states) and not all(states)
+            )
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.setEnabled(bool(states))
         self.matrix.blockSignals(False)
 
     def toggle_kind(self, kind, checked):
@@ -341,7 +395,7 @@ class DisplayPanel(QWidget):
         self.publish()
 
     def click_cell(self, row, column):
-        if not self.board:
+        if not self.board or row < 0 or column < 0:
             return
         if column == 0:
             if row:
@@ -352,7 +406,14 @@ class DisplayPanel(QWidget):
             return
         bit = TYPE_BITS[OBJECT_TYPES[column - 1][0]]
         solo = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
-        lids = [self.board.layers[row - 1].id] if row else list(self.masks)
+        kind = OBJECT_TYPES[column - 1][0]
+        lids = (
+            [self.board.layers[row - 1].id]
+            if row
+            else [
+                layer.id for layer in self.board.layers if self.counts[(layer.id, kind)]
+            ]
+        )
         turn_on = not all(self.masks[lid] & bit for lid in lids)
         if solo:
             self.masks = {lid: bit if lid in lids else 0 for lid in self.masks}

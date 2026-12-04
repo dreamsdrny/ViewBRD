@@ -30,13 +30,14 @@ from PySide6.QtWidgets import (
     QProgressDialog,
     QColorDialog,
     QDialog,
+    QGroupBox,
 )
 
 from .canvas import BoardCanvas
 from .display_panel import DisplayPanel
 from ..demo import demo_board
 from ..domain.errors import BoardError
-from ..services.board_io import load_board, save_board
+from ..services.board_io import save_board
 from ..services.loading import BoardLoader
 from ..services.queries import BoardIndex, describe_entity
 from ..services.quality import quality_text
@@ -76,16 +77,23 @@ class MainWindow(QMainWindow):
         self.layer_by_id = {}
         self.measure_worker = None
         self.measurements = []
+        self._last_display = None
+        self._display_batch = False
         self.setWindowTitle(f"{APP_NAME} · PCB 查看器")
         self.setWindowIcon(QIcon(str(resource_file("Cedric.ico"))))
-        self.resize(1600, 960)
+        self.resize(1440, 900)
         self.setAcceptDrops(True)
         self.canvas = BoardCanvas(renderer)
         self.setCentralWidget(self.canvas)
         self._toolbar()
         self._panels()
+        from .editing.controller import LayoutController
+
+        self.layout_editor = LayoutController(self)
         self.coordinates = QLabel("X 0.000   Y 0.000 mm")
         self.performance = QLabel("C++ Rasterizer")
+        self.active_status = QLabel("当前层：无")
+        self.statusBar().addPermanentWidget(self.active_status)
         self.statusBar().addPermanentWidget(self.coordinates)
         self.statusBar().addPermanentWidget(self.performance)
         self.canvas.selected.connect(self.inspect)
@@ -110,7 +118,7 @@ class MainWindow(QMainWindow):
                 ("外部 EDA", "不需要 Cadence / KiCad"),
             ]
         )
-        self.summary.setText("Evan_View\n\n打开真实 PCB 开始查看\n不会自动加载演示板")
+        self.summary.setText(f"{APP_NAME}\n\n打开真实 PCB 开始查看\n不会自动加载演示板")
         self.notes.setPlainText(
             "原生 BRD 由 ViewBRD 项目内 C++ 解析代码读取；不调用 Cadence、不检查许可、不使用旧 Extracta 缓存。原板只读。"
         )
@@ -131,10 +139,11 @@ class MainWindow(QMainWindow):
 
     def _toolbar(self):
         toolbar = QToolBar("主工具栏")
+        toolbar.setObjectName("mainToolbar")
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
-        brand = QLabel("  Evan<span style='color:#64dec2'>_View</span>  ")
-        brand.setStyleSheet("font-size:20px;font-weight:bold;padding:0 8px;")
+        brand = QLabel("  Qiao<span style='color:#64dec2'>_Layout</span>  ")
+        brand.setStyleSheet("font-size:17px;font-weight:bold;padding:0 4px;")
         toolbar.addWidget(brand)
         open_action = self.action(
             "打开文件", self.choose_file, QKeySequence.StandardKey.Open
@@ -142,10 +151,8 @@ class MainWindow(QMainWindow):
         toolbar.addAction(open_action)
         toolbar.addSeparator()
         toolbar.addAction(self.action("适合窗口", self.canvas.fit, "F"))
-        toolbar.addAction(self.action("放大 ＋", lambda: self.canvas.zoom(1.3), "+"))
-        toolbar.addAction(
-            self.action("缩小 －", lambda: self.canvas.zoom(1 / 1.3), "-")
-        )
+        toolbar.addAction(self.action("＋", lambda: self.canvas.zoom(1.3), "+"))
+        toolbar.addAction(self.action("－", lambda: self.canvas.zoom(1 / 1.3), "-"))
         self.measure_action = self.action("两点测量", self.set_point_mode, "M", True)
         toolbar.addAction(self.measure_action)
         self.edge_action = self.action("边缘距离", self.set_edge_mode, "D", True)
@@ -154,7 +161,7 @@ class MainWindow(QMainWindow):
         grid.setChecked(True)
         toolbar.addAction(grid)
         toolbar.addAction(self.action("清除高亮", self.clear_highlight, "Ctrl+H"))
-        toolbar.addAction(self.action("选中 Net", self.highlight_selected, "H"))
+        self.highlight_action = self.action("选中 Net", self.highlight_selected, "H")
         self.bottom_action = self.action("底面视图", self.set_bottom_view, "B", True)
         toolbar.addAction(self.bottom_action)
         self.units_combo = QComboBox()
@@ -166,14 +173,12 @@ class MainWindow(QMainWindow):
 
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
-        badge = QLabel(f"  READ ONLY / v{__version__}  ")
+        badge = self.badge = QLabel(f"  VIEW / v{__version__} / 原 BRD 只读  ")
         badge.setStyleSheet("color: #64dec2;")
         toolbar.addWidget(badge)
         file_menu = self.menuBar().addMenu("文件")
         file_menu.addAction(open_action)
-        file_menu.addAction(
-            self.action("打开合成演示板", lambda: self.set_board(demo_board()))
-        )
+        file_menu.addAction(self.action("打开合成演示板", self.open_demo))
         self.recent_menu = file_menu.addMenu("最近打开")
         self.update_recents()
         file_menu.addAction(self.action("重新导入原文件", self.reload_file, "Ctrl+R"))
@@ -217,7 +222,8 @@ class MainWindow(QMainWindow):
             pick_menu.addAction(pick)
             if mask == 31:
                 pick.setChecked(True)
-        view_menu = self.menuBar().addMenu("视图")
+        view_menu = self.view_menu = self.menuBar().addMenu("视图")
+        view_menu.addAction(self.highlight_action)
         view_menu.addAction(
             self.action("顶面预设", lambda: self.side_preset(False), "Ctrl+1")
         )
@@ -254,9 +260,9 @@ class MainWindow(QMainWindow):
         )
 
     def _panels(self):
-        left = QDockWidget("VISIBILITY · 层与对象显示", self)
+        left = self.visibility_dock = QDockWidget("Visibility · 显示控制", self)
         left.setObjectName("design_explorer")
-        left.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
+        left.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
         tabs = self.explorer_tabs = QTabWidget()
         self.display_panel = DisplayPanel()
         for name in (
@@ -353,17 +359,33 @@ class MainWindow(QMainWindow):
         tabs.addTab(objects_page, "查找")
         left.setWidget(tabs)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left)
-        right = QDockWidget("INSPECTOR · 对象属性", self)
+        right = self.inspector_dock = QDockWidget("Find / Inspector · 查找与属性", self)
         right.setObjectName("inspector")
-        right.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
+        right.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(6, 6, 6, 6)
+        find_group = QGroupBox("Find · 拾取过滤（不隐藏对象）")
+        find_layout = QVBoxLayout(find_group)
+        find_layout.setContentsMargins(6, 8, 6, 6)
+        self.pick_combo = QComboBox()
+        for action in self.pick_group.actions():
+            self.pick_combo.addItem(action.text())
+        self.pick_combo.currentIndexChanged.connect(
+            lambda index: self.pick_group.actions()[index].trigger()
+        )
+        self.pick_combo.setToolTip(
+            "只影响鼠标拾取和预选；左侧显示控制影响绘制、拾取和吸附"
+        )
+        find_layout.addWidget(self.pick_combo)
+        find_button = QPushButton("按位号 / 引脚 / Net 查找…  Ctrl+F")
+        find_button.clicked.connect(self.focus_search)
+        find_layout.addWidget(find_button)
+        layout.addWidget(find_group)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet(
-            "padding: 12px; background: #223244; color: #bdd2e1;"
-        )
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setStyleSheet("padding: 8px; background: #343a40; color: #d5dfe6;")
         self.properties = QTableWidget(0, 2)
         self.properties.setHorizontalHeaderLabels(["属性", "值"])
         self.properties.verticalHeader().hide()
@@ -397,6 +419,7 @@ class MainWindow(QMainWindow):
         self.confirm_edge.hide()
         self.edge_summary = QLabel()
         self.edge_summary.setWordWrap(True)
+        self.edge_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.edge_summary.setStyleSheet("color:#ffda79;background:#223244;padding:8px;")
         self.edge_summary.hide()
         self.quality_label = QLabel("导入质量：等待文件")
@@ -414,13 +437,73 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.notes)
         right.setWidget(panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, right)
-        self.resizeDocks([left, right], [410, 300], Qt.Orientation.Horizontal)
+        self.resizeDocks([left, right], [380, 280], Qt.Orientation.Horizontal)
+        self.view_menu.addSeparator()
+        for dock in (left, right):
+            self.view_menu.addAction(dock.toggleViewAction())
+        self.view_menu.addAction(self.action("恢复工作区布局", self.reset_workspace))
+
+    def reset_workspace(self):
+        for dock in (self.visibility_dock, self.inspector_dock):
+            dock.show()
+        self.resizeDocks(
+            [self.visibility_dock, self.inspector_dock],
+            [380, 280],
+            Qt.Orientation.Horizontal,
+        )
+        self.explorer_tabs.setCurrentIndex(0)
+
+    def display_snapshot(self):
+        renderer = self.canvas.renderer
+        return (
+            {
+                lid: bool(renderer.visible[index])
+                for lid, index in renderer.layer_ids.items()
+            },
+            dict(renderer.layer_masks),
+        )
+
+    def remember_display(self):
+        if self.board and not self._display_batch:
+            self._last_display = self.display_snapshot()
+            self.display_panel.last_button.setEnabled(True)
+
+    def restore_last_display(self):
+        if not self.board or self._last_display is None:
+            return
+        previous, self._last_display = self._last_display, self.display_snapshot()
+        visible, masks = previous
+        self.layers.blockSignals(True)
+        for index, layer in enumerate(self.board.layers):
+            layer.visible = visible[layer.id]
+            self.canvas.renderer.set_layer(layer.id, layer.visible)
+            self.layers.topLevelItem(index).setCheckState(
+                0, Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked
+            )
+            self.canvas.renderer.set_layer_kinds(layer.id, masks[layer.id])
+        self.layers.blockSignals(False)
+        self.display_panel.masks = dict(masks)
+        self.display_panel.sync_matrix()
+        self.canvas.selection = -1
+        self.canvas.reset_candidates()
+        self.inspect(-1)
+        self.canvas.invalidate()
+        self.statusBar().showMessage(
+            "已恢复上一次的图层及对象显示开关（再次点击可切回）"
+        )
 
     def set_board(self, board, prepared_renderer=None):
         self.canvas.set_board(board, prepared_renderer)
         if prepared_renderer is None:
             self.current_file = ""
         self.board = board
+        self._last_display = None
+        self.set_point_mode(False)
+        self.set_edge_mode(False)
+        self.measure_action.setChecked(False)
+        self.edge_action.setChecked(False)
+        self.bottom_action.setChecked(False)
+        self.set_bottom_view(False)
         self.layer_by_id = {layer.id: layer for layer in board.layers}
         self.layer_defaults = {
             layer.id: (layer.visible, layer.color) for layer in board.layers
@@ -449,6 +532,7 @@ class MainWindow(QMainWindow):
             if layer.kind == "copper":
                 self.active_layer.addItem(layer.name, layer.id)
         self.display_panel.bind_board(board)
+        self.active_status.setText("当前层：无")
         self.layers.blockSignals(False)
         self.update_layer_controls(self.layers.currentItem())
         self.filter_layers(self.layer_search.text())
@@ -494,22 +578,35 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} · {board.name}")
         self.inspect(-1)
         self.statusBar().showMessage("只读查看 · 滚轮缩放 / 中键或右键平移 / 左键选择")
+        self.layout_editor.bind(
+            board, getattr(prepared_renderer, "edit_document", None)
+        )
 
     def open_file(self, path):
         """Synchronous API for scripts/tests; the interactive UI uses start_open."""
+        if not self.layout_editor.confirm_discard():
+            return False
         try:
-            board = load_board(path, native_brd=True)
-            self.set_board(board)
+            document = self.layout_editor.registry.load(path, native_brd=True)
+            self.set_board(document.to_board())
+            self.layout_editor.bind(self.board, document)
             self.remember_file(path)
         except (BoardError, OSError, RuntimeError) as exc:
             QMessageBox.warning(self, "无法打开 PCB", str(exc))
             return False
         return True
 
+    def open_demo(self):
+        if self.layout_editor.confirm_discard():
+            self.set_board(demo_board())
+
     def start_open(self, path, refresh=False):
         if self.measure_worker:
             self.statusBar().showMessage("正在测量，请等待结束后再加载文件")
             return
+        if not self.layout_editor.confirm_discard():
+            return
+        self.layout_editor.set_enabled(False)
         if self.loader is not None:
             self._pending_load = (path, refresh)
             self.loader.requestInterruption()
@@ -520,7 +617,9 @@ class MainWindow(QMainWindow):
         self.progress_dialog.setWindowTitle("打开 PCB")
         self.progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
         self.progress_dialog.setMinimumDuration(0)
-        self.loader = BoardLoader(path, refresh=refresh, parent=self)
+        self.loader = BoardLoader(
+            path, refresh=refresh, parent=self, registry=self.layout_editor.registry
+        )
         loader = self.loader
         self.progress_dialog.canceled.connect(loader.requestInterruption)
         loader.progress.connect(self.progress_dialog.setLabelText)
@@ -573,16 +672,21 @@ class MainWindow(QMainWindow):
             self,
             "打开 PCB",
             self.settings.value("last_directory", ""),
-            "PCB 文件 (*.brd *.pcb.json *.json *.kicad_pcb);;所有文件 (*)",
+            "PCB / 布局工程 (*.brd *.evpcb *.pcb.json *.json *.kicad_pcb);;所有文件 (*)",
         )
         if path:
             self.start_open(path)
 
     def change_layer(self, item, column):
-        if not self.board:
+        if not self.board or column != 0:
             return
         lid = item.data(0, Qt.ItemDataRole.UserRole)
         visible = item.checkState(0) == Qt.CheckState.Checked
+        if visible == bool(
+            self.canvas.renderer.visible[self.canvas.renderer.layer_ids[lid]]
+        ):
+            return  # Text/color/icon changes are not visibility operations.
+        self.remember_display()
         self.canvas.renderer.set_layer(lid, visible)
         self.layer_by_id[lid].visible = visible
         if (
@@ -602,6 +706,7 @@ class MainWindow(QMainWindow):
         self.active_layer.setCurrentIndex(max(index, 0))
         self.active_layer.blockSignals(False)
         self.canvas.renderer.set_style(active_layer=lid if index >= 0 else "")
+        self.active_status.setText(f"当前层：{item.toolTip(0)}")
         self.canvas.reset_candidates()
         self.canvas.invalidate()
 
@@ -642,6 +747,14 @@ class MainWindow(QMainWindow):
     def reset_layer_display(self):
         if not self.board:
             return
+        self.remember_display()
+        self._display_batch = True
+        try:
+            self._reset_layer_display()
+        finally:
+            self._display_batch = False
+
+    def _reset_layer_display(self):
         self.layers.blockSignals(True)
         for i in range(self.layers.topLevelItemCount()):
             item = self.layers.topLevelItem(i)
@@ -680,10 +793,14 @@ class MainWindow(QMainWindow):
     def change_active_layer(self):
         lid = self.active_layer.currentData() or ""
         self.canvas.renderer.set_style(active_layer=lid)
+        self.active_status.setText(
+            f"当前层：{self.active_layer.currentText() if lid else '无'}"
+        )
         if lid:
             for i in range(self.layers.topLevelItemCount()):
                 item = self.layers.topLevelItem(i)
                 if item.data(0, Qt.ItemDataRole.UserRole) == lid:
+                    self.layers.setCurrentItem(item)
                     item.setCheckState(0, Qt.CheckState.Checked)
         self.canvas.invalidate()
         self.canvas.reset_candidates()
@@ -700,6 +817,7 @@ class MainWindow(QMainWindow):
                 lid = item.data(0, Qt.ItemDataRole.UserRole)
             else:
                 return
+        self.remember_display()
         self.layers.blockSignals(True)
         for i in range(self.layers.topLevelItemCount()):
             item = self.layers.topLevelItem(i)
@@ -730,6 +848,16 @@ class MainWindow(QMainWindow):
         self.canvas.invalidate()
 
     def solo_layer(self, lid):
+        if not self.board:
+            return
+        self.remember_display()
+        self._display_batch = True
+        try:
+            self._solo_layer(lid)
+        finally:
+            self._display_batch = False
+
+    def _solo_layer(self, lid):
         index = self.active_layer.findData(lid)
         self.active_layer.setCurrentIndex(index if index >= 0 else 0)
         self.layers.setCurrentItem(
@@ -748,6 +876,7 @@ class MainWindow(QMainWindow):
     def side_preset(self, bottom):
         if not self.board:
             return
+        self.remember_display()
         self.bottom_action.setChecked(bottom)
         self.set_bottom_view(bottom)
         copper = [l for l in self.board.layers if l.kind == "copper"]
@@ -786,7 +915,27 @@ class MainWindow(QMainWindow):
         self.display_panel.filter_rows()
 
     def display_preset(self, mode):
-        if mode == "default":
+        if mode == "last":
+            self.restore_last_display()
+        elif mode in ("all", "none"):
+            if not self.board:
+                return
+            self.remember_display()
+            self._display_batch = True
+            try:
+                self.layer_preset(mode)
+                from ..services.display import ALL_TYPES
+
+                self.display_panel.masks = {
+                    layer.id: ALL_TYPES if mode == "all" else 0
+                    for layer in self.board.layers
+                }
+                self.display_panel.publish()
+            finally:
+                self._display_batch = False
+        elif mode.startswith("layers-"):
+            self.layer_preset(mode.removeprefix("layers-"))
+        elif mode == "default":
             self.reset_layer_display()
         elif mode in ("top", "bottom"):
             self.side_preset(mode == "bottom")
@@ -796,6 +945,7 @@ class MainWindow(QMainWindow):
     def apply_object_masks(self, masks):
         if not self.board:
             return
+        self.remember_display()
         for lid, mask in masks.items():
             self.canvas.renderer.set_layer_kinds(lid, mask)
         selection = self.canvas.selection
@@ -808,6 +958,7 @@ class MainWindow(QMainWindow):
         self.canvas.invalidate()
 
     def focus_search(self):
+        self.visibility_dock.show()
         self.explorer_tabs.setCurrentIndex(3)
         self.object_search.setFocus()
         self.object_search.selectAll()
@@ -864,6 +1015,13 @@ class MainWindow(QMainWindow):
     def set_pick_filter(self, mask):
         self.pick_mask = mask
         self.canvas.renderer.set_pick_filter(mask)
+        masks = [31, 16, 8, 2, 1, 4]
+        index = masks.index(mask)
+        self.pick_group.actions()[index].setChecked(True)
+        if hasattr(self, "pick_combo"):
+            self.pick_combo.blockSignals(True)
+            self.pick_combo.setCurrentIndex(index)
+            self.pick_combo.blockSignals(False)
         self.canvas.reset_candidates()
         self.statusBar().showMessage("选择过滤已更新（设置菜单可恢复全部对象）")
 
@@ -988,7 +1146,7 @@ class MainWindow(QMainWindow):
                 [
                     ("选择", "点击焊盘、过孔、走线或器件"),
                     ("单位", self.canvas.units),
-                    ("编辑", "禁用 · 只读"),
+                    ("编辑", "Layout 菜单 / Ctrl+E；原 BRD 只读"),
                 ]
             )
             return
@@ -1026,6 +1184,8 @@ class MainWindow(QMainWindow):
 
     def set_point_mode(self, enabled):
         if enabled:
+            self.layout_editor.set_enabled(False)
+        if enabled:
             self.edge_action.setChecked(False)
             self.canvas.set_edge_mode(False)
             self.confirm_edge.hide()
@@ -1033,6 +1193,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_measure(enabled)
 
     def set_edge_mode(self, enabled):
+        if enabled:
+            self.layout_editor.set_enabled(False)
         if enabled:
             self.measure_action.setChecked(False)
         self.canvas.set_edge_mode(enabled)
@@ -1203,6 +1365,7 @@ class MainWindow(QMainWindow):
 
     def remember_file(self, path):
         self.current_file = str(Path(path).resolve())
+        self.layout_editor.remember_source(path)
         self.settings.setValue("last_directory", str(Path(path).resolve().parent))
         recent = self.settings.value("recent_files", []) or []
         if isinstance(recent, str):
@@ -1241,7 +1404,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "开源许可与来源",
-            f"Evan_View {__version__} · GPL-3.0-or-later\n\n"
+            f"{APP_NAME} {__version__} · GPL-3.0-or-later\n\n"
             "独立 Allegro 解析核心来自 KiCad，Copyright Quilter / KiCad Developers。\n"
             "项目保留原版权、许可证与固定版本来源；不是 Cadence 源码。\n"
             "ViewBRD 渲染、Python 业务与适配代码为本项目开发。\n"
@@ -1300,6 +1463,9 @@ class MainWindow(QMainWindow):
                 break
 
     def closeEvent(self, event):
+        if not self._closing and not self.layout_editor.confirm_discard():
+            event.ignore()
+            return
         if self.measure_worker:
             self._closing = True
             self.measure_worker.requestInterruption()

@@ -317,6 +317,11 @@ def _convert(root, path):
                     net=net,
                     refdes=ref,
                     pin=pad[1],
+                    properties={
+                        "measurement_blocked": "该焊盘含未显示槽孔，不能基于不完整孔洞几何测量。"
+                        if drill_values and drill_values[0] == "oval"
+                        else ""
+                    },
                 )
                 if len(objects) > before and lid.endswith(".Cu"):
                     component_pads.append(objects[-1])

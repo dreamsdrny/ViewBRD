@@ -39,11 +39,11 @@ def quality_text(board: Board) -> str:
         f"{report['components']} 器件 / {report['nets']} 网络",
         "",
     ]
-    if "raw_blocks" in report:
+    if report.get("raw_blocks") is not None:
         lines.extend(
             [
                 f"读取原始块（本适配协议）：{report['raw_blocks']:,}",
-                f"产生模型实体的来源块：{report.get('represented_source_blocks', 0):,}",
+                f"产生模型实体的来源块：{report.get('represented_source_blocks') or 0:,}",
                 "原始块含链接、模板和元数据；与实体不是一对一，不计算假覆盖率。",
                 "",
             ]

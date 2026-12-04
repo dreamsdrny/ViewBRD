@@ -313,3 +313,29 @@ def test_round_pad_hole_from_physical_drill_not_display_symbol():
     pad = next(o for o in board.objects if o.layer == "ETCH/TOP" and o.kind == "pad")
     assert pad.drill == 0.5
     assert not next(o for o in board.objects if o.layer == "MASK/TOP").drill
+
+
+def test_instance_text_chain_preserves_explicit_component_ownership():
+    raw = raw_board()
+    next(b for b in raw["blocks"] if b["key"] == 12)["text"] = 80
+    raw["blocks"].extend(
+        [
+            {
+                "type": 0x30,
+                "key": 80,
+                "next": 12,
+                "graphic": 81,
+                "layer": [13, 0xFB],
+                "font": 0,
+                "x": 10,
+                "y": 22,
+                "rotation": 0,
+                "align": 0,
+                "mirror": 0,
+            },
+            {"type": 0x31, "key": 81, "next": 0, "value": "U1"},
+        ]
+    )
+    board = convert_raw(raw)
+    text = next(o for o in board.objects if o.kind == "text")
+    assert text.refdes == "U1"

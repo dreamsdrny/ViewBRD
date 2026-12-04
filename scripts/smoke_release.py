@@ -21,7 +21,9 @@ VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", type=Path, default=ROOT / "dist/Evan_View")
+    parser.add_argument(
+        "--bundle", type=Path, default=ROOT / f"dist/{VERSION}/Qiao_Layout"
+    )
     parser.add_argument(
         "--brd",
         type=Path,
@@ -33,7 +35,7 @@ def main():
         help="Also test the actual Windows Qt platform plugin",
     )
     args = parser.parse_args()
-    if not (args.bundle / "Evan_View.exe").is_file():
+    if not (args.bundle / "Qiao_Layout.exe").is_file():
         parser.error("Build the executable with scripts/package_windows.py first")
     temp_base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Temp/opencode"
     temp_base.mkdir(parents=True, exist_ok=True)
@@ -67,7 +69,7 @@ def main():
                 "VIEWBRD_DATA_DIR": str(work / "fresh-user-state"),
             }
         )
-        exe = copied / "Evan_View.exe"
+        exe = copied / "Qiao_Layout.exe"
 
         def run(name, arguments, expect=0):
             output = evidence / f"{name}.png"
@@ -100,6 +102,34 @@ def main():
             run("desktop-welcome", [])
             env["QT_QPA_PLATFORM"] = "offscreen"
         run("demo", ["--demo"])
+        layout_report = work / "layout.json"
+        completed = subprocess.run(
+            [str(exe), "--layout-self-test", str(layout_report)],
+            env=env,
+            cwd=work,
+            timeout=120,
+        )
+        if completed.returncode or not layout_report.is_file():
+            raise RuntimeError("Frozen layout editing/project test failed")
+        layout = json.loads(layout_report.read_text(encoding="utf-8"))
+        if not layout.get("passed") or not layout.get("project_roundtrip"):
+            raise RuntimeError("Frozen layout round trip failed")
+        if not all(
+            layout.get("features", {}).get(key)
+            for key in (
+                "custom_opening",
+                "copper_resize_holes_preserved",
+                "blind_via",
+                "buried_via",
+                "via_layer_span_checked",
+            )
+        ):
+            raise RuntimeError(
+                "Frozen mask/copper/blind-buried-via feature test failed"
+            )
+        shutil.copyfile(layout_report.with_suffix(".png"), evidence / "layout.png")
+        results.append({"case": "layout-edit-project", "exit_code": 0, **layout})
+        run("edited-project", [str(layout_report.with_suffix(".evpcb"))])
         display_report = work / "display.json"
         completed = subprocess.run(
             [str(exe), "--display-self-test", str(display_report)],
@@ -110,7 +140,7 @@ def main():
         if completed.returncode or not display_report.is_file():
             raise RuntimeError("Frozen GUI visibility test failed")
         display = json.loads(display_report.read_text(encoding="utf-8"))
-        if display.get("product") != "Evan_View" or not display.get("icon_loaded"):
+        if display.get("product") != "Qiao_Layout" or not display.get("icon_loaded"):
             raise RuntimeError("Frozen branding incorrect")
         shutil.copyfile(
             display_report.with_suffix(".png"), evidence / "layer-controls.png"
@@ -142,6 +172,24 @@ def main():
             if hashlib.sha256(source.read_bytes()).hexdigest() != before:
                 raise RuntimeError("Source BRD was modified")
             results[-1]["source_unchanged"] = True
+            real_layout = work / "real-layout.json"
+            completed = subprocess.run(
+                [str(exe), str(source), "--layout-self-test", str(real_layout)],
+                env=env,
+                cwd=work,
+                timeout=180,
+            )
+            if completed.returncode or not real_layout.is_file():
+                raise RuntimeError("Frozen real-board layout edit failed")
+            if hashlib.sha256(source.read_bytes()).hexdigest() != before:
+                raise RuntimeError("Source BRD modified by layout")
+            results.append(
+                {
+                    "case": "real-layout-edit",
+                    "exit_code": 0,
+                    **json.loads(real_layout.read_text()),
+                }
+            )
         report = {
             "version": VERSION,
             "copied_bundle": True,

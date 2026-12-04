@@ -54,6 +54,7 @@ class BoardCanvas(QWidget):
         self.candidate_indices = []
         self.candidate_point = None
         self.hover_index = -1
+        self.layout_tool = None
         self.hover_timer = QTimer(self)
         self.hover_timer.setSingleShot(True)
         self.hover_timer.setInterval(100)
@@ -72,6 +73,7 @@ class BoardCanvas(QWidget):
         self.board = board
         self.selection, self.net = -1, ""
         self.measure_points = []
+        self.snap_point = None
         self.edge_first = None
         self.edge_result = None
         self.reset_candidates()
@@ -158,6 +160,7 @@ class BoardCanvas(QWidget):
         self.edge_mode = enabled
         self.edge_first = None
         self.edge_result = None
+        self.edgeFirstChanged.emit(None)
         if enabled:
             self.set_measure(False)
         self.update()
@@ -275,6 +278,7 @@ class BoardCanvas(QWidget):
     def set_measure(self, enabled):
         self.measure_mode = enabled
         self.measure_points = []
+        self.snap_point = None
         if enabled:
             self.edge_mode = False
             self.selection = -1
@@ -419,7 +423,9 @@ class BoardCanvas(QWidget):
         painter.drawText(
             20,
             27,
-            "EDGE DISTANCE · 选择对象 → Tab 切换候选 → Enter 确认（两次）"
+            "LAYOUT · 拖动元件 / R 旋转 / T 布线 / Esc 取消 · 未进行 DRC"
+            if self.layout_tool and self.layout_tool.controller.enabled
+            else "EDGE DISTANCE · 选择对象 → Tab 切换候选 → Enter 确认（两次）"
             if self.edge_mode
             else "MEASURE · 中心吸附（Alt 临时关闭）"
             if self.measure_mode and self.snap_enabled
@@ -455,6 +461,8 @@ class BoardCanvas(QWidget):
             Qt.AlignmentFlag.AlignCenter,
             f"{length / unit_scale:g} {self.units}",
         )
+        if self.layout_tool:
+            self.layout_tool.paint(painter)
         painter.end()
         self.frameRendered.emit((time.perf_counter() - start) * 1000)
 
@@ -463,6 +471,8 @@ class BoardCanvas(QWidget):
 
     def mousePressEvent(self, event):
         self.setFocus()
+        if self.layout_tool and self.layout_tool.press(event):
+            return
         if (
             event.button() == Qt.MouseButton.LeftButton
             and event.modifiers() & Qt.KeyboardModifier.ShiftModifier
@@ -497,6 +507,8 @@ class BoardCanvas(QWidget):
             self.update()
 
     def mouseMoveEvent(self, event):
+        if self.layout_tool and self.layout_tool.move(event):
+            return
         self.mouse_world = self.world(event.position())
         self.snap_point = (
             self.snap(self.mouse_world)
@@ -522,6 +534,8 @@ class BoardCanvas(QWidget):
             self.hover_timer.start()
 
     def mouseReleaseEvent(self, event):
+        if self.layout_tool and self.layout_tool.release(event):
+            return
         if self.zoom_box_start is not None:
             a, b = self.zoom_box_start, event.position()
             self.zoom_box_start = self.zoom_box_end = None
@@ -580,6 +594,8 @@ class BoardCanvas(QWidget):
         if event.key() == Qt.Key.Key_Space:
             self.space_down = True
         elif event.key() == Qt.Key.Key_Escape:
+            if self.layout_tool:
+                self.layout_tool.cancel()
             self.selection = -1
             self.measure_points = []
             self.edge_first = None
@@ -603,6 +619,8 @@ class BoardCanvas(QWidget):
     def focusOutEvent(self, event):
         self.space_down = False
         self.pan_start = None
+        if self.layout_tool:
+            self.layout_tool.cancel()
         super().focusOutEvent(event)
 
     def leaveEvent(self, event):

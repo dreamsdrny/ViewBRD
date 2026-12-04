@@ -128,3 +128,12 @@ def test_model_point_budget_rejected_before_conversion(monkeypatch):
     monkeypatch.setattr(board_json, "MAX_TOTAL_POINTS", 2)
     with pytest.raises(BoardError, match="顶点数"):
         board_from_dict(board_to_dict(demo_board()))
+
+
+def test_optional_null_quality_counts_do_not_crash_report():
+    board = demo_board()
+    board.import_report = {"raw_blocks": None, "represented_source_blocks": None}
+    restored = board_from_dict(board_to_dict(board))
+    assert "导入质量报告" in quality_text(restored)
+    restored.import_report["raw_blocks"] = 10
+    assert "来源块：0" in quality_text(restored)

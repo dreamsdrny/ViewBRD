@@ -1,12 +1,12 @@
 # 04 · Windows 可执行发布与重建
 
-> 当前为 **0.5.0**，脚本从 pyproject.toml 读取版本。下文 0.4.0 文件名为重构阶段示例，当前交付为 `ViewBRD-0.5.0-windows-x64.zip` / `ViewBRD-0.5.0-source.zip`。v0.5 增加 Shapely/GEOS/NumPy 动态库与 frozen 几何/CSV 自测，见 [检查功能说明](../v0.5-inspection.md)。
+> 当前为 **Qiao_Layout 0.9.0**，脚本从 pyproject.toml 读取版本。目录 `dist/0.9.0/Qiao_Layout/`，程序名 `Qiao_Layout.exe`；完整验收入口 `scripts/validate_project.py --package --verify-source`；见 [开窗/铜区/盲埋孔说明](../qiao-layout-0.9.md)。下文旧产品名仅作历史构建示例，当前发布文件以 Qiao_Layout 前缀为准。
 
 目标：Windows x64 便携 EXE，终端用户不需要安装 Python、uv、Cadence、KiCad 或编译器。不是“只把 Python 脚本重命名为 EXE”。
 
 ## 为什么使用目录包
 
-PySide/Qt 和两个 C++ 产物需要完整依赖。此版本选用 PyInstaller **onedir**：启动更快、动态 Qt 库容易替换、定位问题更简单。用户解压整个 ZIP 后双击 `ViewBRD.exe`，不能只复制主 EXE 或删除 `_internal`。
+PySide/Qt 和两个 C++ 产物需要完整依赖。此版本选用 PyInstaller **onedir**：启动更快、动态 Qt 库容易替换、定位问题更简单。用户解压整个 ZIP 后双击 `Evan_View.exe`，不能只复制主 EXE 或删除 `_internal`。
 
 没有构建安装器、自动更新服务、文件关联注册或商业代码签名，避免修改用户系统。未签名程序可能触发 SmartScreen/杀毒软件检查；请核验源码与 SHA-256，不建议关闭系统保护。
 
@@ -31,8 +31,8 @@ uv run python scripts/package_windows.py
 ## 输出
 
 ```text
-dist/ViewBRD/
-  ViewBRD.exe
+dist/0.8.0/Evan_View/
+  Evan_View.exe
   使用说明.txt
   _internal/
     bin/viewbrd_allegro.exe
@@ -41,10 +41,10 @@ dist/ViewBRD/
     LICENSE、THIRD_PARTY.md、README.md
     docs/、examples/、skill/、licenses/
 release/
-  ViewBRD-0.4.0-windows-x64.zip
-  ViewBRD-0.4.0-source.zip
-  SHA256SUMS.txt
-  manifest.json
+  Evan_View-0.8.0-windows-x64.zip
+  Evan_View-0.8.0-source.zip
+  Evan_View-0.8.0-SHA256SUMS.txt
+  Evan_View-0.8.0-manifest.json
 ```
 
 源码 ZIP 的白名单包括 src/native/third_party/scripts/packaging/tests/docs/examples/skill、锁文件、许可证和历史实现；不含 `.venv`、厂商 EXE/DLL、缓存、真实工作板、Cadence 样板、日志或运行产生文件。
@@ -60,7 +60,7 @@ uv run python scripts/verify_source_release.py
 
 验收脚本将整个发布目录复制到临时**中文路径**，从该目录外启动绝对 EXE 路径，清空 PATH/Python/Cadence 环境变量，使用全新缓存。测试欢迎页、演示、KiCad、损坏 BRD 和可选真实 BRD；实际启动的是 frozen EXE，不使用 `python -m viewbrd`。真实板前后校验哈希，但不纳入发布。
 
-证据：`build/release-smoke/report.json` 和 PNG。只能据此说明“本机隔离式发布自测通过”，**不能声称已在没有 Python 的另一台干净 Windows 虚拟机上验证**。正式交付仍建议在 Windows 10/11 干净 x64 机器二次测试。
+证据：`build/evan-view-release-smoke/report.json` 和 PNG。只能据此说明“本机隔离式发布自测通过”，**不能声称已在没有 Python 的另一台干净 Windows 虚拟机上验证**。正式交付仍建议在 Windows 10/11 干净 x64 机器二次测试。
 
 `--desktop` 额外以真正 Windows Qt 平台插件启动并截图，避免只测试 offscreen。`verify_source_release.py` 解压交付的 source.zip，在解压目录重新编译两个 C++ 产物并运行全部测试，验证源码没有漏文件；该检查复用开发机的通用构建依赖，不等同首次离线安装验证。
 

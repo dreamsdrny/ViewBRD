@@ -13,7 +13,7 @@ from ..domain.model import Board, Entity, Layer
 from .allegro_validation import validate_raw
 from .allegro_primitives import segment_points, transform_point
 
-ADAPTER_VERSION = 6
+ADAPTER_VERSION = 7
 TAU = math.tau
 CLASS_NAMES = {
     1: "BOARD GEOMETRY",
@@ -243,6 +243,13 @@ def convert_raw(raw, cancelled=None) -> Board:
         for key, b in fp_by_key.items()
     }
     component_geometry = {}
+    # Explicit instance text chains provide ownership; never guess from text value.
+    text_owners = {}
+    for fp_key, footprint in fp_by_key.items():
+        for text_item in walk(footprint.get("text", 0), fp_key):
+            if text_item["type"] != 0x30:
+                break
+            text_owners[text_item["key"]] = ref_by_fp.get(fp_key, "")
 
     def slot_shape(comp, origin, rotation, mirrored=False):
         typ = comp["type"]
@@ -579,6 +586,7 @@ def convert_raw(raw, cancelled=None) -> Board:
                 y=item["y"] * scale,
                 height=font["h"] * scale,
                 text=decode_bytes(graphic["value"]),
+                refdes=text_owners.get(key, ""),
                 rotation=item["rotation"] / 1000,
                 properties={
                     "justify": {0: "LEFT", 1: "RIGHT", 2: "CENTER"}.get(

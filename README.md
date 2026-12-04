@@ -1,21 +1,22 @@
-# Evan_View — PCB 只读查看器
+# Qiao_Layout — PCB 几何编辑与 Layout 测试版
 
-**v0.6.0**：参考 Cadence 操作方式的左侧层控制、眼睛开关、Alt 单层查看、逐层对象显示矩阵、内外铜层快捷选择，以及 Evan_View 名称与 `Cedric.ico` 图标。使用说明和设计取舍见 [Evan_View 0.6](docs/evan-view-0.6.md)。内部 Python 包及 JSON 协议保留 ViewBRD 名称以保持兼容。
+**v0.9.0 · Qiao_Layout.exe**：新增圆形（如半径0.5mm）/矩形/自定义表面阻焊开窗、铜区宽高缩放（保留孔洞）与轮廓修改、明确起止铜层的盲孔/埋孔/通孔。保留元件布局、基础布线、撤销与 `.evpcb` 工程。**不写回 BRD，不自动填铜/避让、不提供 DRC 或工艺认证。** [操作与代码示例](docs/qiao-layout-0.9.md) · [独立编辑架构](docs/development/07-editing-architecture.md)。
 
-- 本机运行：`dist/Evan_View/Evan_View.exe`。
-- 便携包：`release/Evan_View-0.6.0-windows-x64.zip`，整包解压，双击 `Evan_View.exe`，不能只复制 EXE。
-- 对应源码：`release/Evan_View-0.6.0-source.zip`；校验：`release/Evan_View-0.6.0-SHA256SUMS.txt`。
-- 下方 v0.5 部分是历史版本记录；旧 `dist/ViewBRD` 和 v0.5 ZIP 不包含 v0.6 界面。
+- 本机运行：`dist/0.9.0/Qiao_Layout/Qiao_Layout.exe`；旧版本目录保留。
+- 便携包：`release/Qiao_Layout-0.9.0-windows-x64.zip`，整包解压，双击 `Qiao_Layout.exe`，不能只复制 EXE。
+- 对应源码：`release/Qiao_Layout-0.9.0-source.zip`；校验：`release/Qiao_Layout-0.9.0-SHA256SUMS.txt`。
+- 一键验收：`.venv\Scripts\python.exe scripts/validate_project.py --package --verify-source`，日志 `build/validation/`。
+- 下方 v0.5 部分是历史版本记录；旧 ZIP 不包含当前界面。
 
-**当前版本 v0.5：增加导入质量报告、二维对象边缘距离、Tab 重叠选择和 CSV 检查导出。** BRD 仍由项目内独立 C++ 代码解析，不依赖本机 Cadence 或 KiCad 软件。源码、业务和渲染均在项目中，第三方 GPL 来源完整保留。新增操作详见 **[v0.5 使用与限制](docs/v0.5-inspection.md)**。
+**历史版本 v0.5：增加导入质量报告、二维对象边缘距离、Tab 重叠选择和 CSV 检查导出。** BRD 仍由项目内独立 C++ 代码解析，不依赖本机 Cadence 或 KiCad 软件。源码、业务和渲染均在项目中，第三方 GPL 来源完整保留。历史操作详见 **[v0.5 使用与限制](docs/v0.5-inspection.md)**。
 
 **核心查看能力**：逐图层不透明度、恢复导入时的默认显示、元件及焊盘联动高亮已纳入 v0.6。范围、操作与已知限制见 [核心查看功能说明](docs/core-viewer.md)。
 
 ## 可执行程序（普通用户）
 
-本机直接双击 **`dist/ViewBRD/ViewBRD.exe`**；复制到其他电脑请使用 **`release/ViewBRD-0.5.0-windows-x64.zip`**，整包解压后运行 `ViewBRD.exe`。不需要安装 Python、Cadence、KiCad 或编译器；**不能只复制 EXE，必须保留 `_internal`**。
+本机直接双击 **`dist/0.9.0/Qiao_Layout/Qiao_Layout.exe`**；复制到其他电脑请使用 **`release/Qiao_Layout-0.9.0-windows-x64.zip`**，整包解压运行。不需要 Python、Cadence、KiCad 或编译器；**必须保留 `_internal`**。
 
-同版本对应源码包：`release/ViewBRD-0.5.0-source.zip`。SHA-256 与大小见 `release/SHA256SUMS.txt` / `manifest.json`。程序未商业签名，Windows 可能提示未知发布者。本机隔离式测试已通过，尚未在独立干净 Windows 虚拟机验收。
+同版本源码：`release/Qiao_Layout-0.9.0-source.zip`。SHA-256 与大小见同版本校验清单 / manifest。程序未商业签名，Windows 可能提示未知发布者。本机隔离式结果见 `build/validation/report.json`，尚未在独立干净 Windows 虚拟机验收。
 
 ## 开发文档入口
 
@@ -170,4 +171,4 @@ v0.4 基线为 **86 passed**；v0.5 新增测量、导出、raw 安全和 Qt 选
 2. **阶段二**：铜边/板边精确距离、吸附测量、完整阻焊/钢网、属性查询增强、STEP/3D 结构查看。
 3. **阶段三**：编辑事务和撤销、尺寸标注、规则库、DRC/DFM 风险检查及 Gerber/ODB++/BOM/STEP 对比。
 
-**当前没有 PCB 编辑、3D 或 DFM 检查，不会声称已完成这些功能。**
+**v0.8 有导入几何的基础布局/手动布线编辑，尚无原生 BRD 写回、完整连接/规则引擎、3D 或 DFM 检查。**

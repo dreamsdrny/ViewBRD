@@ -46,3 +46,23 @@ def test_backslash_is_not_unicode_escape():
 def test_bad_sexpr(text):
     with pytest.raises(BoardError):
         parse_sexpr(text)
+
+
+def test_unrendered_slotted_pad_refuses_edge_measurement(tmp_path):
+    from viewbrd.services.measurement import occupied_geometry
+
+    path = tmp_path / "slot.kicad_pcb"
+    path.write_text(
+        """(kicad_pcb
+      (layers (0 "F.Cu" signal))
+      (footprint "SLOT" (layer "F.Cu") (at 0 0)
+        (property "Reference" "J1")
+        (pad "1" thru_hole oval (at 0 0) (size 4 2)
+          (drill oval 2 1) (layers "F.Cu"))))""",
+        encoding="utf-8",
+    )
+    board = load_board(path)
+    pad = next(o for o in board.objects if o.kind == "pad")
+    assert pad.drill == 0
+    with pytest.raises(BoardError, match="槽孔"):
+        occupied_geometry(pad)
