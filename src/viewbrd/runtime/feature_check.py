@@ -1,6 +1,6 @@
 """Frozen acceptance for mask apertures, copper resizing and physical via spans."""
 
-from ..editing.features import SetOpening, ResizeCopper, SetVia
+from ..editing.features import SetOpening, ResizeCopper, SetVia, SetCopper, BooleanCopper, SetCopperContour
 from ..domain.errors import BoardError
 from ..design.features import Via
 
@@ -77,6 +77,26 @@ def run_feature_check(window):
         ]
         if actual != via.layers(copper):
             raise RuntimeError("Via appears outside its layer span")
+    if not control.execute(SetVia(11, 7, 0.6, 0.3, copper[0].id, copper[-1].id, net, "through")):
+        raise RuntimeError("Through via failed")
+    # Independent of uncertain original polygons: create a new positive-layer
+    # shape and exercise cover/void/contour while retaining the original board.
+    layer = next(l for l in copper if l.id not in negatives)
+    old_shapes = set(control.editor.document.shapes)
+    if not control.execute(SetCopper(layer.id, net, 15, 15, width=4, height=4)):
+        raise RuntimeError("Copper patch failed")
+    patch = next(iter(set(control.editor.document.shapes) - old_shapes))
+    if not control.execute(BooleanCopper(patch, ((14, 14), (15, 14), (15, 15), (14, 15)), operation="difference")):
+        raise RuntimeError("Copper void failed")
+    shape = control.editor.document.shapes[patch]
+    if len(shape.holes) != 1:
+        raise RuntimeError("Copper void missing")
+    if not control.execute(SetCopperContour(patch, tuple(shape.points), tuple(tuple(r) for r in shape.holes))):
+        raise RuntimeError("Copper contour failed")
+    if not control.execute(BooleanCopper(patch, ((14, 14), (15, 14), (15, 15), (14, 15)))):
+        raise RuntimeError("Copper cover failed")
+    if control.editor.document.shapes[patch].holes:
+        raise RuntimeError("Copper cover didn't fill targeted void")
     try:
         control.editor.document.with_changes(
             vias={
@@ -95,6 +115,9 @@ def run_feature_check(window):
         "copper_resize_holes_preserved": True,
         "blind_via": True,
         "buried_via": True,
+        "through_via": True,
+        "copper_boolean_cover_void": True,
+        "copper_contour_holes": True,
         "via_layer_span_checked": True,
         "invalid_span_rejected": True,
     }

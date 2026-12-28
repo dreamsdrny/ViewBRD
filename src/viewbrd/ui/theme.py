@@ -55,11 +55,15 @@ QTreeWidget#layerTree::indicator:unchecked {{ image: url("{resource_file("assets
 
 
 def configure_fonts(app):
-    if sys.platform == "win32":
+    # Entry points, tools and standalone windows all use this helper. In
+    # particular Qt's offscreen Windows plugin has no usable system fallback.
+    # Register once per QApplication, not once per newly opened workspace.
+    if sys.platform == "win32" and not app.property("viewbrdFontsRegistered"):
         fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
         for name in ("segoeui.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc"):
             if (fonts / name).is_file():
                 QFontDatabase.addApplicationFont(str(fonts / name))
+        app.setProperty("viewbrdFontsRegistered", True)
     font = QFont()
     font.setFamilies(["Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
     font.setPointSize(10)

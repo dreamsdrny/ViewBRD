@@ -4,6 +4,9 @@ from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 
+from shapely.errors import GEOSException
+from shapely.geometry import Polygon
+
 from ..domain.errors import BoardError
 from ..design.features import mask_layer, shape_entity, Via, check_polygon
 from ..design.geometry import coordinate, transform_entity
@@ -37,6 +40,64 @@ def store_shape(document, entity, target_id):
                 overrides={**document.overrides, target_id: entity}
             )
     return document.with_changes(shapes={**document.shapes, entity.id: entity})
+
+
+def current_copper(document, target_id):
+    obj = document.overrides.get(target_id) or document.shapes.get(target_id) or document._by_id.get(target_id)
+    layers = {l.id: l for l in document.layers()}
+    if not obj or obj.kind != "polygon" or layers.get(obj.layer) is None or layers[obj.layer].kind != "copper":
+        raise BoardError("请选择实际铜层上的铜区，不能修改技术图形或板框")
+    if obj.layer in document._base.import_report.get("negative_layers", []):
+        raise BoardError("负片铜层尚未重建实际铜面，不能编辑")
+    return obj
+
+
+@dataclass(frozen=True)
+class SetCopperContour:
+    target_id: str
+    points: tuple
+    holes: tuple = ()
+    label: str = "修改铜皮轮廓及孔洞"
+
+    def apply(self, document):
+        original = current_copper(document, self.target_id)
+        check_polygon(self.points, self.holes)
+        obj = deepcopy(original)
+        obj.points = [tuple(p) for p in self.points]
+        obj.holes = [[tuple(p) for p in ring] for ring in self.holes]
+        a, b, c, d = Polygon(obj.points, obj.holes).bounds
+        obj.x, obj.y, obj.width, obj.height = (a + c) / 2, (b + d) / 2, c - a, d - b
+        obj.properties.update(geometry_shape="polygon", unverified_geometry=True, copper_operation="replace-contour")
+        return store_shape(document, obj, self.target_id)
+
+
+@dataclass(frozen=True)
+class BooleanCopper:
+    target_id: str
+    points: tuple
+    holes: tuple = ()
+    operation: str = "union"
+    label: str = "铜皮合并 / 挖空 / 裁切"
+
+    def apply(self, document):
+        original = current_copper(document, self.target_id)
+        check_polygon(original.points, original.holes)
+        check_polygon(self.points, self.holes)
+        if self.operation not in ("union", "difference", "intersection"):
+            raise BoardError("铜皮操作只支持合并、挖空或保留交集")
+        try:
+            before, brush = Polygon(original.points, original.holes), Polygon(self.points, self.holes)
+            after = getattr(before, self.operation)(brush)
+        except GEOSException as exc:
+            raise BoardError(f"铜皮布尔操作失败，未提交修改：{exc}") from exc
+        if after.is_empty:
+            raise BoardError("结果将清空整块铜皮，拒绝隐式删除；请调整覆盖区域")
+        if after.geom_type != "Polygon":
+            raise BoardError("结果分裂成多块不相连铜皮，暂不自动丢弃或合并；请分次编辑")
+        if before.equals(after):
+            return document
+        return SetCopperContour(self.target_id, tuple(after.exterior.coords)[:-1],
+                                tuple(tuple(r.coords)[:-1] for r in after.interiors)).apply(document)
 
 
 @dataclass(frozen=True)
@@ -93,9 +154,7 @@ class SetCopper:
 
     def apply(self, document):
         if self.target_id:
-            obj = document._by_id.get(self.target_id) or document.shapes.get(
-                self.target_id
-            )
+            obj = current_copper(document, self.target_id)
             if not obj or obj.kind != "polygon" or obj.layer != self.layer:
                 raise BoardError("请选择目标铜层上的铜区")
             if obj.holes:
@@ -126,13 +185,7 @@ class ResizeCopper:
     label: str = "缩放铜区（保留孔洞）"
 
     def apply(self, document):
-        original = (
-            document.overrides.get(self.target_id)
-            or document._by_id.get(self.target_id)
-            or document.shapes.get(self.target_id)
-        )
-        if not original or original.kind != "polygon":
-            raise BoardError("请选择正片铜区")
+        original = current_copper(document, self.target_id)
         width, height = coordinate(self.width), coordinate(self.height)
         a, b, c, d = original.bounds()
         if min(width, height, c - a, d - b) <= 0 or max(width, height) > 20_000:

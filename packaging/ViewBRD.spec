@@ -15,16 +15,27 @@ datas += [(str(root / "docs"), "docs"), (str(root / "skill"), "skill"),
           (str(root / "examples/sensor-hub.pcb.json"), "examples")]
 datas += [(str(root / "third_party/kicad_allegro" / name), "licenses/kicad_allegro")
           for name in ("AUTHORS.txt", "LICENSE", "LICENSE.GPLv3", "UPSTREAM.json", "README.md")]
-for package in ("PySide6", "PySide6_Essentials", "shiboken6", "pyinstaller", "shapely", "numpy"):
+for package in ("PySide6", "PySide6_Essentials", "shiboken6", "pyinstaller", "shapely", "numpy", "openpyxl", "et_xmlfile"):
     for metadata in qt_root.parent.glob(f"{package.lower()}-*.dist-info/licenses"):
         datas.append((str(metadata), f"licenses/{package}"))
         datas.append((str(metadata.parent / "METADATA"), f"licenses/{package}"))
+    # Some MIT wheels place LICENCE.rst at dist-info root rather than licenses/.
+    for metadata in qt_root.parent.glob(f"{package.lower()}-*.dist-info"):
+        for licence in metadata.glob("LICEN[CS]E*"):
+            if licence.is_file():
+                datas.append((str(licence), f"licenses/{package}"))
 if (root / "packaging/licenses").is_dir():
     datas.append((str(root / "packaging/licenses"), "licenses/third_party"))
 analysis = Analysis(
     [str(root / "packaging/launcher.py")], pathex=[str(root / "src")],
     binaries=binaries, datas=datas,
-    hiddenimports=["viewbrd.importers.kicad", "viewbrd.importers.allegro"],
+    hiddenimports=[
+        "viewbrd.importers.kicad",
+        "viewbrd.importers.allegro",
+        "viewbrd.services.width_spacing",
+        "viewbrd.services.spacing_worker",
+        "viewbrd.ui.width_spacing_dialog",
+    ],
     hookspath=[], hooksconfig={}, runtime_hooks=[],
     excludes=["tkinter", "pytest", "ziglang", "ruff", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.QtQml", "PySide6.QtQuick",

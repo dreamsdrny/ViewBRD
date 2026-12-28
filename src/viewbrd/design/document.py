@@ -145,6 +145,8 @@ class DesignDocument:
         mask_ids = {mask_layer(self._base, side).id for side in ("top", "bottom")}
         if self.shapes.keys() & self.overrides.keys():
             raise BoardError("新增图形与替换图形 ID 冲突")
+        if self.routes.keys() & (self.shapes.keys() | self.vias.keys()):
+            raise BoardError("走线与新增铜区/过孔 ID 冲突")
         total_feature_vertices = sum(
             len(o.points) + sum(len(r) for r in o.holes)
             for o in (*self.shapes.values(), *self.overrides.values())

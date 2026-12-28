@@ -20,6 +20,9 @@ class LayoutTool:
     def cancel(self):
         self.drag = self.destination = None
         self.route_start = self.route_end = None
+        features = getattr(self.controller, "features", None)
+        if features is not None:
+            features.via.place_on_canvas.setChecked(False)
         self.controller.window.canvas.update()
 
     def route_point(self, point, modifiers):
@@ -60,6 +63,15 @@ class LayoutTool:
         ):
             return False
         point = canvas.world(event.position())
+        if control.features.via.place_on_canvas.isChecked():
+            point = self.snapped(point, event.modifiers())
+            form = control.features.via
+            form.x.setValue(point[0])
+            form.y.setValue(point[1])
+            # Always create a new physical via; a selected imported object is
+            # not an implicit replacement target.
+            control.features.via_command(False)
+            return True
         if control.window.explorer_tabs.currentIndex() == control.features.index:
             self.cancel()
             canvas.pick_at(point)
@@ -109,6 +121,11 @@ class LayoutTool:
         if canvas.pan_start is not None or canvas.zoom_box_start is not None:
             return False
         point = canvas.world(event.position())
+        if self.controller.enabled and self.controller.features.via.place_on_canvas.isChecked():
+            canvas.mouse_world = point
+            canvas.cursorMoved.emit(*point)
+            canvas.update()
+            return True
         if self.drag:
             _, start, origin = self.drag
             self.destination = self.snapped(
@@ -146,6 +163,15 @@ class LayoutTool:
         painter.save()
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor("#76ffd6"), 1.5, Qt.PenStyle.DashLine))
+        if self.controller.enabled and self.controller.features.via.place_on_canvas.isChecked():
+            point = self.snapped(canvas.mouse_world, Qt.KeyboardModifier.NoModifier)
+            diameter = self.controller.features.via.diameter.value()
+            center = canvas.screen(point)
+            radius = diameter * canvas.scale / 2
+            painter.drawEllipse(center, radius, radius)
+            drill_radius = self.controller.features.via.drill.value() * canvas.scale / 2
+            painter.drawEllipse(center, drill_radius, drill_radius)
+            painter.drawText(center + QPointF(10, -10), "放孔 · 单击提交 / Esc 取消")
         if self.drag and self.destination:
             owner, _, origin = self.drag
             dx, dy = self.destination[0] - origin[0], self.destination[1] - origin[1]

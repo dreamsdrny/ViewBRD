@@ -41,7 +41,13 @@ def main(argv=None):
     parser.add_argument(
         "--layout-self-test", help="Run editable layout/project release self-test"
     )
+    parser.add_argument("--comparison-self-test", help="Verify revision workspace, native scenes and reports in the release")
+    parser.add_argument("--native-write-self-test", help="Verify experimental standalone binary writer using synthetic records only")
     args = parser.parse_args(argv)
+    if args.native_write_self_test:
+        from .native_write_check import run_native_write_check
+
+        return run_native_write_check(args.native_write_self_test)
     if args.inspection_self_test:
         from .inspection_check import run_inspection_check
 
@@ -79,13 +85,19 @@ def main(argv=None):
     window = MainWindow(
         renderer,
         restore_session=not bool(
-            args.screenshot or args.display_self_test or args.layout_self_test
+            args.screenshot or args.display_self_test or args.layout_self_test or args.comparison_self_test
         ),
         report_errors=not bool(
-            args.screenshot or args.display_self_test or args.layout_self_test
+            args.screenshot or args.display_self_test or args.layout_self_test or args.comparison_self_test
         ),
     )
     window.show()
+    if args.comparison_self_test:
+        from .comparison_check import ComparisonCheck
+
+        check = ComparisonCheck(app, window, args.comparison_self_test)
+        QTimer.singleShot(0, check.start)
+        return app.exec()
     if args.layout_self_test:
         from .layout_check import run_layout_check
 

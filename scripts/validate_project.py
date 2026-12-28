@@ -34,6 +34,8 @@ def validation_steps(*, package=False, verify_source=False, brd=None):
             "layout",
             ["-m", "viewbrd", "--layout-self-test", "build/validation/layout.json"],
         ),
+        ("comparison", ["-m", "viewbrd", "--comparison-self-test", "build/validation/comparison.json"]),
+        ("native-write", ["-m", "viewbrd", "--native-write-self-test", "build/validation/native-write.json"]),
         ("welcome", ["-m", "viewbrd", "--screenshot", "build/validation/welcome.png"]),
         (
             "kicad",

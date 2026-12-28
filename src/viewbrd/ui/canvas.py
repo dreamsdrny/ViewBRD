@@ -4,7 +4,7 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget, QMenu, QApplication
 
 from ..rendering.native import NativeRenderer
@@ -51,6 +51,9 @@ class BoardCanvas(QWidget):
         self.edge_first = None
         self.edgeFirstChanged.emit(None)
         self.edge_result = None
+        # Bulk query overlays: matched track indices and one spacing pair.
+        self.query_indices = []
+        self.query_pair = None
         self.candidate_indices = []
         self.candidate_point = None
         self.hover_index = -1
@@ -76,6 +79,8 @@ class BoardCanvas(QWidget):
         self.snap_point = None
         self.edge_first = None
         self.edge_result = None
+        self.query_indices = []
+        self.query_pair = None
         self.reset_candidates()
         self.text_objects = [o for o in board.objects if o.kind == "text"]
         self.text_cells = {}
@@ -380,6 +385,51 @@ class BoardCanvas(QWidget):
                         .normalized()
                         .adjusted(-3, -3, 3, 3)
                     )
+        if self.board and self.query_indices:
+            for index in self.query_indices:
+                if not (0 <= index < len(self.board.objects)):
+                    continue
+                obj = self.board.objects[index]
+                if not self.renderer.object_visible(obj):
+                    continue
+                if self.renderer.layer_opacity[obj.layer] <= 0:
+                    continue
+                if obj.kind == "track" and len(obj.points) >= 2:
+                    color = QColor("#ffd773")
+                    color.setAlphaF(0.75)
+                    pen = QPen(color, max(1.0, obj.width * self.scale))
+                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                    painter.setPen(pen)
+                    painter.drawPolyline(QPolygonF([self.screen(p) for p in obj.points]))
+                else:
+                    a, b, c, d = obj.bounds()
+                    painter.setPen(QPen(QColor("#ffd773"), 1, Qt.PenStyle.DashLine))
+                    painter.drawRect(
+                        QRectF(self.screen((a, b)), self.screen((c, d)))
+                        .normalized()
+                        .adjusted(-3, -3, 3, 3)
+                    )
+        if self.board and self.query_pair:
+            first, second, gap_first, gap_second, distance = self.query_pair
+            for index, color in ((first, "#64dec2"), (second, "#ff9c6b")):
+                if 0 <= index < len(self.board.objects):
+                    obj = self.board.objects[index]
+                    a, b, c, d = obj.bounds()
+                    painter.setPen(QPen(QColor(color), 1, Qt.PenStyle.DashLine))
+                    painter.drawRect(
+                        QRectF(self.screen((a, b)), self.screen((c, d)))
+                        .normalized()
+                        .adjusted(-3, -3, 3, 3)
+                    )
+            a, b = self.screen(gap_first), self.screen(gap_second)
+            painter.setPen(QPen(QColor("#ffda79"), 2))
+            painter.drawLine(a, b)
+            for point in (a, b):
+                painter.drawEllipse(point, 4, 4)
+            painter.drawText(
+                (a + b) / 2 + QPointF(9, -9), "≈ " + self.length(distance, 4)
+            )
         if self.edge_result:
             result = self.edge_result
             a, b = self.screen(result.first_point), self.screen(result.second_point)
@@ -528,6 +578,7 @@ class BoardCanvas(QWidget):
             )
             self.cy = self.pan_origin[1] + delta.y() / self.scale
             self.update()
+            self.viewChanged.emit()
         elif self.measure_mode:
             self.update()
         elif not self.edge_mode:
@@ -601,6 +652,8 @@ class BoardCanvas(QWidget):
             self.edge_first = None
             self.edgeFirstChanged.emit(None)
             self.edge_result = None
+            self.query_indices = []
+            self.query_pair = None
             self.reset_candidates()
             self.zoom_box_start = self.zoom_box_end = None
             self.selected.emit(-1)

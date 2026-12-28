@@ -43,6 +43,7 @@ from ..services.queries import BoardIndex, describe_entity
 from ..services.quality import quality_text
 from ..services.measurement import MeasurementEngine
 from ..services.measurement_worker import MeasurementWorker
+from ..services.connectivity import build_connectivity, write_connectivity_svg
 from ..services.exports import (
     export_components,
     export_net_objects,
@@ -52,6 +53,7 @@ from ..services.exports import (
 from ..runtime.resources import resource_file
 from ..runtime.branding import APP_NAME
 from .. import __version__
+from .theme import configure_fonts, STYLE
 
 
 class MainWindow(QMainWindow):
@@ -60,7 +62,15 @@ class MainWindow(QMainWindow):
     def __init__(
         self, renderer, settings=None, restore_session=True, report_errors=True
     ):
+        app = QApplication.instance()
+        if app is not None:
+            configure_fonts(app)
         super().__init__()
+        if app is not None and not app.styleSheet():
+            # Initialize once for direct embedding/screenshot entry points.
+            # A second copy on every window causes expensive nested Qt style
+            # re-polishing when global appearance changes.
+            app.setStyleSheet(STYLE)
         self.board = None
         self.settings = settings or QSettings("ViewBRD", "Viewer")
         self.restore_session = restore_session
@@ -79,6 +89,8 @@ class MainWindow(QMainWindow):
         self.measurements = []
         self._last_display = None
         self._display_batch = False
+        self.comparison_window = None
+        self.width_query_window = None
         self.setWindowTitle(f"{APP_NAME} · PCB 查看器")
         self.setWindowIcon(QIcon(str(resource_file("Cedric.ico"))))
         self.resize(1440, 900)
@@ -90,6 +102,10 @@ class MainWindow(QMainWindow):
         from .editing.controller import LayoutController
 
         self.layout_editor = LayoutController(self)
+        compare_action = self.action("版本核对（双文件）…", self.open_comparison, "Ctrl+Shift+D")
+        compare_menu = self.menuBar().addMenu("版本核对")
+        compare_menu.addAction(compare_action)
+        self.findChild(QToolBar, "mainToolbar").addAction(compare_action)
         self.coordinates = QLabel("X 0.000   Y 0.000 mm")
         self.performance = QLabel("C++ Rasterizer")
         self.active_status = QLabel("当前层：无")
@@ -128,6 +144,32 @@ class MainWindow(QMainWindow):
         if restore_session and self.settings.contains("window_state"):
             self.restoreState(self.settings.value("window_state"))
 
+    def open_comparison(self):
+        from .comparison.window import ComparisonWindow
+
+        if self.comparison_window is None:
+            self.comparison_window = ComparisonWindow(self)
+        window = self.comparison_window
+        # The workspace is file-based and never silently compares unsaved Layout changes.
+        if self.current_file and not window.base_path.text():
+            window.base_path.setText(self.current_file)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def open_width_query(self):
+        """Open the modeless width/spacing query dialog (W)."""
+        if not self.board:
+            self.statusBar().showMessage("请先打开 PCB 再查询线宽/线距")
+            return
+        if self.width_query_window is None:
+            from .width_spacing_dialog import WidthSpacingDialog
+
+            self.width_query_window = WidthSpacingDialog(self)
+        self.width_query_window.show()
+        self.width_query_window.raise_()
+        self.width_query_window.activateWindow()
+
     def action(self, label, slot, shortcut=None, checkable=False):
         action = QAction(label, self)
         action.setCheckable(checkable)
@@ -157,6 +199,8 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.measure_action)
         self.edge_action = self.action("边缘距离", self.set_edge_mode, "D", True)
         toolbar.addAction(self.edge_action)
+        self.width_query_action = self.action("线宽/线距查询…", self.open_width_query, "W")
+        toolbar.addAction(self.width_query_action)
         grid = self.action("网格", self.toggle_grid, "G", True)
         grid.setChecked(True)
         toolbar.addAction(grid)
@@ -195,6 +239,9 @@ class MainWindow(QMainWindow):
             self.action("边缘测量 CSV…", lambda: self.export_csv("measurements"))
         )
         export_menu.addAction(self.action("质量报告 JSON…", self.save_quality))
+        export_menu.addAction(
+            self.action("全板连接图 SVG…", self.save_connectivity)
+        )
         file_menu.addSeparator()
         file_menu.addAction(
             self.action("退出", self.close, QKeySequence.StandardKey.Quit)
@@ -224,6 +271,7 @@ class MainWindow(QMainWindow):
                 pick.setChecked(True)
         view_menu = self.view_menu = self.menuBar().addMenu("视图")
         view_menu.addAction(self.highlight_action)
+        view_menu.addAction(self.width_query_action)
         view_menu.addAction(
             self.action("顶面预设", lambda: self.side_preset(False), "Ctrl+1")
         )
@@ -253,7 +301,11 @@ class MainWindow(QMainWindow):
                     "操作说明",
                     "滚轮：以光标为中心缩放\n中键 / 右键拖动 / 空格+拖动：平移\n左键：选择对象\nF：适合窗口  M：测量  G：网格  Esc：清除选择/测量\n"
                     "H：高亮选中对象网络  B：底面镜像\n网络双击：定位整条网络；图层双击：仅显示该铜层\n"
-                    "D：边缘距离；点击对象，Tab 切换重叠候选，Enter 确认 A/B。\nCtrl+I：质量报告；文件菜单导出器件/Net/测量 CSV。\n"
+                    "D：边缘距离；点击对象，Tab 切换重叠候选，Enter 确认 A/B。\n"
+                    "W：线宽/线距查询；选铜层和线宽档位（或输入 5.5mil 等目标值），"
+                    "匹配走线画布高亮定位；线距按目标值查对象对。\n"
+                    "Ctrl+I：质量报告；文件菜单导出器件/Net/测量 CSV。\n"
+                    "文件菜单「全板连接图 SVG」：按焊盘网络自动重建连接图，非原原理图。\n"
                     "测量默认吸附焊盘/过孔中心，Alt 临时关闭。不是铜边精确间距。\n原板只读，未实现 DRC/DFM 判定。",
                 ),
             )
@@ -512,6 +564,8 @@ class MainWindow(QMainWindow):
             self.measure_worker.requestInterruption()
         self.measurements = []
         self.edge_summary.hide()
+        if self.width_query_window is not None:
+            self.width_query_window.bind_board()
         self.measure_engine = MeasurementEngine(board)
         self.layers.blockSignals(True)
         self.active_layer.blockSignals(True)
@@ -584,6 +638,8 @@ class MainWindow(QMainWindow):
 
     def open_file(self, path):
         """Synchronous API for scripts/tests; the interactive UI uses start_open."""
+        if self.layout_editor.native_worker:
+            return False
         if not self.layout_editor.confirm_discard():
             return False
         try:
@@ -601,6 +657,9 @@ class MainWindow(QMainWindow):
             self.set_board(demo_board())
 
     def start_open(self, path, refresh=False):
+        if self.layout_editor.native_worker:
+            self.statusBar().showMessage("正在验证原生 BRD 保存，请等待或取消后再打开文件")
+            return
         if self.measure_worker:
             self.statusBar().showMessage("正在测量，请等待结束后再加载文件")
             return
@@ -1046,6 +1105,8 @@ class MainWindow(QMainWindow):
     def clear_highlight(self):
         self.nets.setCurrentRow(-1)
         self.canvas.net = ""
+        self.canvas.query_indices = []
+        self.canvas.query_pair = None
         self.canvas.update()
 
     def locate_component(self, item, column):
@@ -1339,6 +1400,34 @@ class MainWindow(QMainWindow):
             except (OSError, BoardError) as exc:
                 QMessageBox.warning(self, "导出失败", str(exc))
 
+    def save_connectivity(self):
+        if not self.board:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "全板连接图（自动重建连接关系，不是原原理图）",
+            "connectivity.svg",
+            "SVG (*.svg)",
+        )
+        if not path:
+            return
+        try:
+            conn = build_connectivity(self.board)
+            stats = write_connectivity_svg(conn, path, source=self.board.name)
+            self.statusBar().showMessage(
+                f"连接图已保存：{stats['components']} 器件 / {stats['nets']} 网络 / "
+                f"{stats['pins']} 引脚 · {path}"
+            )
+            if stats["warnings"]:
+                QMessageBox.information(
+                    self,
+                    "连接图已生成（含提示）",
+                    "本图由导入焊盘网络自动重建，仅供连接关系核对，不是原原理图。\n\n"
+                    + "\n".join(conn.warnings[:10]),
+                )
+        except (OSError, BoardError) as exc:
+            QMessageBox.warning(self, "导出失败", str(exc))
+
     def show_measurement(self, distance, dx, dy):
         self.show_properties(
             [
@@ -1463,9 +1552,30 @@ class MainWindow(QMainWindow):
                 break
 
     def closeEvent(self, event):
+        if self.layout_editor.native_worker:
+            self.layout_editor.close_after_native = True
+            self.layout_editor.native_worker.requestInterruption()
+            event.ignore()
+            return
         if not self._closing and not self.layout_editor.confirm_discard():
             event.ignore()
             return
+        if self.comparison_window is not None:
+            if self.comparison_window.worker:
+                self._closing = True
+                self.comparison_window.close()
+                event.ignore()
+                return
+            self.comparison_window.close()
+            for canvas in self.comparison_window.canvases.values():
+                canvas.renderer.close()
+        if self.width_query_window is not None:
+            if self.width_query_window.worker:
+                self._closing = True
+                self.width_query_window.worker.requestInterruption()
+                event.ignore()
+                return
+            self.width_query_window.close()
         if self.measure_worker:
             self._closing = True
             self.measure_worker.requestInterruption()

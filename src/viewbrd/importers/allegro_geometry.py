@@ -13,7 +13,7 @@ from ..domain.model import Board, Entity, Layer
 from .allegro_validation import validate_raw
 from .allegro_primitives import segment_points, transform_point
 
-ADAPTER_VERSION = 7
+ADAPTER_VERSION = 8
 TAU = math.tau
 CLASS_NAMES = {
     1: "BOARD GEOMETRY",
@@ -387,6 +387,11 @@ def convert_raw(raw, cancelled=None) -> Board:
                 properties={
                     "padstack": strings.get(stack["name"], ""),
                     "source_key": object_key,
+                    "physical_kind": kind,
+                    "start_layer": "ETCH/" + copper[len(copper) - start - count if mirror else start]["name"]
+                    if 0 <= start and start + count <= len(copper) and count > 0 else "",
+                    "end_layer": "ETCH/" + copper[len(copper) - 1 - start if mirror else start + count - 1]["name"]
+                    if 0 <= start and start + count <= len(copper) and count > 0 else "",
                     "plated": stack["plated"],
                     "measurement_blocked": measurement_blocked,
                 },
@@ -432,6 +437,7 @@ def convert_raw(raw, cancelled=None) -> Board:
                 properties={
                     "padstack": strings.get(stack["name"], ""),
                     "source_key": object_key,
+                    "physical_kind": kind,
                 },
             )
 
@@ -643,6 +649,15 @@ def convert_raw(raw, cancelled=None) -> Board:
     report = {
         "origin": "standalone-allegro",
         "status": "limited",
+        "source_precision": {
+            "coordinate_resolution_mm": scale,
+            "rotation_resolution_deg": 0.001,
+            "arc_nominal_step_mm": 0.025,
+            "arc_max_segments": 8192,
+            "round_pad_segments": 48,
+            "curve_error_bound_mm": None,
+            "note": "路径采样步长不是最大轮廓误差；未提供原设计精度认证。",
+        },
         "raw_blocks": len(raw["blocks"]),
         "parser_blocks_total": raw.get("parsed_blocks_total"),
         "raw_by_type": dict(Counter(f"0x{b['type']:02x}" for b in raw["blocks"])),

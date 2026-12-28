@@ -86,7 +86,8 @@ def run_layout_check(window, filename):
         "project_roundtrip": True,
         "changes_exported": True,
         "native_brd_write_blocked": True,
-        "native_brd_writer": False,
+        "native_brd_writer": "experimental-standalone-subset; external CAD compatibility unverified",
+        "project_export_not_disguised_as_brd": True,
         "drc": False,
         "features": features,
     }

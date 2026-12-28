@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QPlainTextEdit,
     QTabWidget,
-    QScrollArea,
+    QScrollArea, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QTableWidget, QTableWidgetItem,
+    QMessageBox,
 )
 
 from ...domain.errors import BoardError
@@ -24,6 +25,7 @@ from ...editing.features import (
     ResizeCopper,
     SetVia,
     DeleteFeature,
+    BooleanCopper, SetCopperContour,
 )
 
 
@@ -43,7 +45,7 @@ class ShapeForm(QWidget):
         note = QLabel(
             "开窗是阻焊层开口，不是钻孔/挖铜。圆半径 0.5 mm 即直径 1 mm。"
             if opening
-            else "正片铜区边界编辑，不自动避让/连接/填铜。含孔洞铜区请用宽高缩放保留孔洞。"
+            else "正片铜皮编辑：新增覆盖铜、修改顶点/孔洞、合并/挖空/裁切。不会自动避让、连通或重新填铜。"
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -99,6 +101,15 @@ class ShapeForm(QWidget):
         self.resize = QPushButton("按宽高缩放选中铜区（保留孔洞）")
         if not opening:
             layout.addWidget(self.resize)
+            self.contour_edit = QPushButton("编辑铜皮顶点 / 孔洞…")
+            layout.addWidget(self.contour_edit)
+            self.boolean_mode = QComboBox()
+            for title, key in (("合并覆盖到选中铜皮（保留未覆盖孔洞）", "union"),
+                               ("从选中铜皮挖空", "difference"), ("仅保留与选中铜皮重叠部分", "intersection")):
+                self.boolean_mode.addItem(title, key)
+            layout.addWidget(self.boolean_mode)
+            self.boolean_apply = QPushButton("用上方圆/矩形/多边形执行铜皮操作")
+            layout.addWidget(self.boolean_apply)
         layout.addStretch(1)
         self.shape.currentIndexChanged.connect(self.update_shape_controls)
         self.update_shape_controls()
@@ -170,13 +181,150 @@ class ViaForm(QWidget):
         self.target.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.target)
         self.load, self.add, self.apply = (
-            QPushButton("读取选中新增孔 / 对象中心"),
+            QPushButton("读取孔参数 / 对象中心（原板孔仅作模板）"),
             QPushButton("新增孔"),
             QPushButton("修改选中新增孔"),
         )
         for button in (self.load, self.add, self.apply):
             layout.addWidget(button)
+        self.place_on_canvas = QCheckBox("画布点选放孔（按当前参数，Esc 取消）")
+        layout.addWidget(self.place_on_canvas)
+        self.span_summary = QLabel("指定真实起止铜层；孔类型必须与层跨度一致。")
+        self.span_summary.setWordWrap(True)
+        layout.addWidget(self.span_summary)
+        for combo in (self.start, self.end, self.kind):
+            combo.currentIndexChanged.connect(self.update_span_summary)
         layout.addStretch(1)
+
+    def update_span_summary(self):
+        start, end = self.start.currentIndex(), self.end.currentIndex()
+        total = self.start.count()
+        if start < 0 or end < 0 or start >= end:
+            self.span_summary.setText("无效跨度：起始铜层必须位于终止铜层之前。")
+            return
+        actual = "through" if start == 0 and end == total - 1 else "blind" if start == 0 or end == total - 1 else "buried"
+        title = {"through": "通孔", "blind": "盲孔", "buried": "埋孔"}[actual]
+        self.span_summary.setText(f"实际跨度 {end-start+1} 个铜层，属于{title}。" + ("参数有效；工艺及连接未验证。" if self.kind.currentData() == actual else "所选孔类型不符，请修改。"))
+
+
+class CopperContourDialog(QDialog):
+    """Numeric ring editor, retaining every original void until explicitly edited."""
+
+    def __init__(self, entity, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("铜皮轮廓 / 孔洞顶点（mm）")
+        self.resize(660, 560)
+        self.rings = [[tuple(p) for p in entity.points], *[[tuple(p) for p in ring] for ring in entity.holes]]
+        self.current_ring = 0
+        self.validated = None
+        layout = QVBoxLayout(self)
+        note = QLabel("外轮廓与每个孔洞分别编辑；自交、越界孔洞、空轮廓不能提交。不自动避让/重新填铜，不修改原 BRD。")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.ring_combo = QComboBox()
+        self.ring_combo.currentIndexChanged.connect(self.change_ring)
+        layout.addWidget(self.ring_combo)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["X (mm)", "Y (mm)"])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        for title, callback in (("增加顶点", self.add_vertex), ("删除顶点", self.remove_vertex),
+                                ("增加孔洞", self.add_hole), ("删除当前孔洞", self.remove_hole)):
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.refresh()
+
+    def read_ring(self):
+        points = []
+        try:
+            for row in range(self.table.rowCount()):
+                points.append(tuple(float(self.table.item(row, col).text()) for col in (0, 1)))
+        except (AttributeError, ValueError):
+            raise BoardError("顶点的 X/Y 必须都是数字") from None
+        return points
+
+    def save_ring(self):
+        self.rings[self.current_ring] = self.read_ring()
+
+    def refresh(self):
+        self.ring_combo.blockSignals(True)
+        self.ring_combo.clear()
+        self.ring_combo.addItems(["外轮廓"] + [f"孔洞 {i}" for i in range(1, len(self.rings))])
+        self.ring_combo.setCurrentIndex(self.current_ring)
+        self.ring_combo.blockSignals(False)
+        self.table.setRowCount(len(self.rings[self.current_ring]))
+        for row, point in enumerate(self.rings[self.current_ring]):
+            for col, value in enumerate(point):
+                self.table.setItem(row, col, QTableWidgetItem(repr(float(value))))
+
+    def change_ring(self, index):
+        if index < 0 or index == self.current_ring:
+            return
+        try:
+            self.save_ring()
+        except BoardError as exc:
+            self.ring_combo.blockSignals(True)
+            self.ring_combo.setCurrentIndex(self.current_ring)
+            self.ring_combo.blockSignals(False)
+            QMessageBox.warning(self, "不能切换轮廓", str(exc))
+            return
+        self.current_ring = index
+        self.refresh()
+
+    def add_vertex(self):
+        row = self.table.currentRow() + 1 if self.table.currentRow() >= 0 else self.table.rowCount()
+        self.table.insertRow(row)
+        for col in (0, 1):
+            self.table.setItem(row, col, QTableWidgetItem("0"))
+        self.table.setCurrentCell(row, 0)
+
+    def remove_vertex(self):
+        selected = sorted({item.row() for item in self.table.selectedItems()}, reverse=True)
+        for row in selected:
+            self.table.removeRow(row)
+
+    def add_hole(self):
+        try:
+            self.save_ring()
+        except BoardError as exc:
+            QMessageBox.warning(self, "不能新增孔洞", str(exc))
+            return
+        self.rings.append([])
+        self.current_ring = len(self.rings) - 1
+        self.refresh()
+
+    def remove_hole(self):
+        if self.current_ring == 0:
+            QMessageBox.warning(self, "不能删除", "外轮廓不可删除，只能删除孔洞")
+            return
+        del self.rings[self.current_ring]
+        self.current_ring = 0
+        self.refresh()
+
+    def accept(self):
+        from ...design.features import check_polygon
+
+        try:
+            self.save_ring()
+            check_polygon(self.rings[0], self.rings[1:])
+        except BoardError as exc:
+            QMessageBox.warning(self, "轮廓无效，未提交", str(exc))
+            return
+        self.validated = self.rings[0], self.rings[1:]
+        super().accept()
+
+    def contours(self):
+        if self.validated is None:
+            raise BoardError("尚未确认有效的铜皮轮廓")
+        return self.validated
 
 
 class FeatureController(QObject):
@@ -191,8 +339,8 @@ class FeatureController(QObject):
         )
         for widget, title in (
             (self.opening, "表面开窗"),
-            (self.copper, "铜区大小"),
-            (self.via, "盲孔/埋孔"),
+            (self.copper, "铜皮/覆盖/挖空"),
+            (self.via, "盲孔/埋孔/通孔"),
         ):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -224,11 +372,15 @@ class FeatureController(QObject):
         self.copper.add.clicked.connect(lambda: self.shape_command(False, False))
         self.copper.apply.clicked.connect(lambda: self.shape_command(False, True))
         self.copper.resize.clicked.connect(self.resize_copper)
+        self.copper.contour_edit.clicked.connect(self.edit_copper_contour)
+        self.copper.boolean_apply.clicked.connect(self.boolean_copper)
         self.via.add.clicked.connect(lambda: self.via_command(False))
         self.via.apply.clicked.connect(lambda: self.via_command(True))
         self.delete.clicked.connect(self.delete_selected)
+        self.via.place_on_canvas.toggled.connect(self.place_mode_changed)
 
     def bind(self, board):
+        self.via.place_on_canvas.setChecked(False)
         self.targets = {"opening": "", "copper": "", "via": ""}
         for combo in (self.copper.layer, self.via.start, self.via.end):
             combo.clear()
@@ -241,11 +393,64 @@ class FeatureController(QObject):
                         continue
                     combo.addItem(layer.name, layer.id)
         self.via.end.setCurrentIndex(min(1, self.via.end.count() - 1))
+        self.via.update_span_summary()
         for combo in (self.copper.net, self.via.net):
             combo.clear()
             combo.addItems(board.nets)
         for form in (self.opening, self.copper, self.via):
             form.target.setText("尚未读取对象；新增可直接设置参数")
+
+    def place_mode_changed(self, enabled):
+        if enabled:
+            self.control.set_enabled(True)
+            if not self.control.enabled:
+                self.via.place_on_canvas.setChecked(False)
+                return
+            # set_enabled cancels existing tools, including this checkbox;
+            # restore only this explicitly requested placement mode afterwards.
+            self.via.place_on_canvas.blockSignals(True)
+            self.via.place_on_canvas.setChecked(True)
+            self.via.place_on_canvas.blockSignals(False)
+            self.control.route_action.setChecked(False)
+            self.control.window.explorer_tabs.setCurrentIndex(self.index)
+            self.tabs.setCurrentIndex(2)
+        self.control.window.canvas.update()
+
+    def boolean_copper(self):
+        from ...design.features import shape_entity
+
+        target = self.targets["copper"]
+        if not target:
+            self.control.error("先读取选中的目标铜皮，再选择覆盖/挖空区域")
+            return
+        try:
+            shape = shape_entity("brush", "polygon", self.copper.layer.currentData(),
+                                 **self.copper.geometry(), net=self.copper.net.currentText())
+            original = self.control.editor.document.overrides.get(target) or self.control.editor.document.shapes.get(target) or self.control.editor.document._by_id.get(target)
+            if original is None:
+                raise BoardError("目标铜皮不存在，请重新读取")
+            if original.layer != shape.layer or original.net != shape.net:
+                raise BoardError("覆盖操作必须与目标铜皮同层同网络；不允许借覆盖更换网络或跨层")
+            if self.control.execute(BooleanCopper(target, tuple(shape.points), tuple(tuple(r) for r in shape.holes), self.copper.boolean_mode.currentData())):
+                self.reveal(target)
+        except (BoardError, TypeError, ValueError) as exc:
+            self.control.error(str(exc))
+
+    def edit_copper_contour(self):
+        target = self.targets["copper"]
+        if not target:
+            self.control.error("先读取选中的铜皮")
+            return
+        doc = self.control.editor.document
+        obj = doc.overrides.get(target) or doc.shapes.get(target) or doc._by_id.get(target)
+        if obj is None:
+            self.control.error("目标铜皮已不存在，请重新读取")
+            return
+        dialog = CopperContourDialog(obj, self.control.window)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            points, holes = dialog.contours()
+            if self.control.execute(SetCopperContour(target, tuple(points), tuple(tuple(r) for r in holes))):
+                self.reveal(target)
 
     def selected(self):
         win = self.control.window
@@ -281,6 +486,22 @@ class FeatureController(QObject):
                     form.end.setCurrentIndex(form.end.findData(via.end_layer))
                     form.kind.setCurrentIndex(form.kind.findData(via.via_type))
                     form.net.setCurrentText(via.net)
+                elif obj.kind == "via":
+                    props = obj.properties
+                    start, end = props.get("start_layer"), props.get("end_layer")
+                    if form.start.findData(start) < 0 or form.end.findData(end) < 0:
+                        raise BoardError("原板孔缺少完整层跨度，只能读中心；不能猜测成盲孔或通孔")
+                    form.diameter.setValue(obj.width)
+                    form.drill.setValue(obj.drill)
+                    form.start.setCurrentIndex(form.start.findData(start))
+                    form.end.setCurrentIndex(form.end.findData(end))
+                    a, b, count = form.start.currentIndex(), form.end.currentIndex(), form.start.count()
+                    kind = "through" if a == 0 and b == count - 1 else "blind" if a == 0 or b == count - 1 else "buried"
+                    form.kind.setCurrentIndex(form.kind.findData(kind))
+                    if obj.net:
+                        form.net.setCurrentText(obj.net)
+                    form.target.setText("已读取原板孔参数，原孔不修改；改变中心后点新增。原生保存仍需验证完整 padstack。")
+                    return
                 elif obj.net:
                     form.net.setCurrentText(obj.net)
             else:
@@ -298,6 +519,8 @@ class FeatureController(QObject):
                     if not self.targets[kind] and obj.layer.startswith("B."):
                         form.layer.setCurrentIndex(form.layer.findData("bottom"))
                 elif obj.kind == "polygon" and layers[obj.layer].kind == "copper":
+                    if form.layer.findData(obj.layer) < 0:
+                        raise BoardError("该铜层为负片或不支持编辑，不能绑定到其他层")
                     form.layer.setCurrentIndex(form.layer.findData(obj.layer))
                     form.net.setCurrentText(obj.net)
                     self.targets[kind] = obj.id

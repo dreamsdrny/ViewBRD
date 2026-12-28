@@ -187,3 +187,98 @@ def test_new_mask_layer_keeps_old_display_mask_and_small_window(window):
         assert window.canvas.width() >= 400
     finally:
         app.setStyleSheet(previous)
+
+
+def test_copper_cover_and_cut_buttons(window):
+    control = window.layout_editor
+    f = control.features.copper
+    window.canvas.choose_candidate(next(i for i, o in enumerate(window.board.objects) if o.id == "copper"))
+    f.load.click()
+    f.shape.setCurrentIndex(f.shape.findData("rect"))
+    f.x.setValue(3); f.y.setValue(3); f.width.setValue(2); f.height.setValue(2)
+    f.boolean_apply.click()
+    assert not next(o for o in window.board.objects if o.id == "copper").holes
+    control.travel(False)
+    f.boolean_mode.setCurrentIndex(f.boolean_mode.findData("difference"))
+    f.x.setValue(7); f.y.setValue(7)
+    f.boolean_apply.click()
+    assert len(next(o for o in window.board.objects if o.id == "copper").holes) == 2
+
+
+def test_numeric_copper_dialog_retains_holes_and_edits_vertex(window):
+    from viewbrd.ui.editing.features_panel import CopperContourDialog
+    from PySide6.QtWidgets import QDialog
+
+    obj = next(o for o in window.board.objects if o.id == "copper")
+    dialog = CopperContourDialog(obj, window)
+    assert dialog.ring_combo.count() == 2
+    dialog.table.item(1, 0).setText("12")
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    points, holes = dialog.contours()
+    assert points[1][0] == 12 and len(holes) == 1
+
+
+def test_canvas_place_via_and_escape_then_undo(window):
+    control = window.layout_editor
+    form = control.features.via
+    control.features.tabs.setCurrentIndex(2)
+    window.canvas.focus_bounds((10, 10, 20, 20))
+    form.place_on_canvas.setChecked(True)
+    QTest.mouseClick(window.canvas, Qt.LeftButton, pos=window.canvas.screen((15, 15)).toPoint())
+    assert len(control.editor.document.vias) == 1
+    via = next(iter(control.editor.document.vias.values()))
+    assert via.x == pytest.approx(15, abs=.25) and via.y == pytest.approx(15, abs=.25)
+    assert via.via_type == "blind"
+    QTest.keyClick(window.canvas, Qt.Key_Escape)
+    assert not form.place_on_canvas.isChecked()
+    control.travel(False)
+    assert not control.editor.document.vias
+
+
+def test_native_save_on_demo_refuses_without_source(window):
+    control = window.layout_editor
+    control.save_native()
+    assert control.native_worker is None
+    assert "原始 BRD" in control.panel.state.text()
+
+
+def test_direct_main_window_fonts_and_native_feature_actions(window):
+    from PySide6.QtGui import QFontDatabase, QFont, QRawFont
+
+    if os.name == "nt":
+        assert "Microsoft YaHei" in QFontDatabase.families()
+        raw = QRawFont.fromFont(QFont("Microsoft YaHei", 10))
+        assert all(raw.supportsCharacter(ord(ch)) for ch in "铜皮盲埋孔另存BRD")
+    assert "独立" in window.layout_editor.native_save_action.text()
+    assert hasattr(window.layout_editor.features.copper, "contour_edit")
+
+
+def test_native_save_action_warns_and_runs_only_own_writer(window, tmp_path, monkeypatch):
+    from viewbrd.domain.errors import BoardError
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    import viewbrd.writers.allegro as writer
+    import time
+
+    control = window.layout_editor
+    control.editor.document.source_path = str(tmp_path / "source.brd")
+    control.features.via.add.click()
+    saved_doc = control.editor.document
+    out = tmp_path / "copy.brd"
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(out), ""))
+    called = []
+    def refused(doc, filename, **kwargs):
+        called.append((doc, filename))
+        raise BoardError("unsupported independent fixture")
+    monkeypatch.setattr(writer, "save_native_brd", refused)
+    control.save_native()
+    assert control.native_worker is not None
+    assert not control.edit_action.isEnabled()
+    end = time.monotonic() + 10
+    while control.native_worker and time.monotonic() < end:
+        QApplication.instance().processEvents()
+        time.sleep(.01)
+    assert control.native_worker is None and called[0][0] is saved_doc
+    assert not out.exists()
+    assert "unsupported independent fixture" in control.panel.state.text()

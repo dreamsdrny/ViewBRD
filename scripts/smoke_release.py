@@ -102,6 +102,31 @@ def main():
             run("desktop-welcome", [])
             env["QT_QPA_PLATFORM"] = "offscreen"
         run("demo", ["--demo"])
+        native_report = work / "native-write.json"
+        completed = subprocess.run([str(exe), "--native-write-self-test", str(native_report)], env=env, cwd=work, timeout=120)
+        if completed.returncode or not native_report.is_file():
+            raise RuntimeError("Frozen standalone experimental native writer failed")
+        native = json.loads(native_report.read_text(encoding="utf-8"))
+        if not native.get("passed") or native.get("vendor_called"):
+            raise RuntimeError("Native selftest violated standalone contract")
+        results.append({"case": "experimental-native-write-synthetic", "exit_code": 0, **native})
+        comparison_report = work / "comparison.json"
+        completed = subprocess.run([str(exe), "--comparison-self-test", str(comparison_report)], env=env, cwd=work, timeout=120)
+        if completed.returncode or not comparison_report.is_file():
+            raise RuntimeError("Frozen revision workspace test failed")
+        comparison = json.loads(comparison_report.read_text(encoding="utf-8"))
+        if not comparison.get("passed") or not comparison.get("viewer_preserved"):
+            raise RuntimeError("Frozen comparison output or original viewer protection failed")
+        readable = comparison_report.with_name(comparison_report.stem + "-report.xlsx")
+        vector_package = comparison_report.with_name(comparison_report.stem + "-layers.zip")
+        import zipfile
+        if not readable.is_file() or not zipfile.is_zipfile(readable) or not vector_package.is_file():
+            raise RuntimeError("Frozen Excel/vector comparison reports missing")
+        with zipfile.ZipFile(vector_package) as archive:
+            if not any(n.endswith('.svg') for n in archive.namelist()) or any(n.endswith('.json') for n in archive.namelist()):
+                raise RuntimeError("Frozen single-layer vector delivery invalid")
+        shutil.copyfile(comparison_report.with_suffix(".png"), evidence / "comparison.png")
+        results.append({"case": "revision-comparison", "exit_code": 0, **comparison})
         layout_report = work / "layout.json"
         completed = subprocess.run(
             [str(exe), "--layout-self-test", str(layout_report)],
@@ -121,6 +146,8 @@ def main():
                 "copper_resize_holes_preserved",
                 "blind_via",
                 "buried_via",
+                "through_via",
+                "copper_boolean_cover_void",
                 "via_layer_span_checked",
             )
         ):

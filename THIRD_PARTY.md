@@ -52,3 +52,13 @@ PyInstaller 便携包保留 GPL/Qt/Python 许可与原 KiCad 作者信息；同�
 - NumPy（BSD-3-Clause 及随包第三方声明）：Shapely 运行依赖，https://numpy.org/ ，许可目录随发布收集。
 
 这些库不是 DRC 引擎，不会使导入近似数据变成原始设计精确几何。发布自测检查 GEOS 实际距离计算和 CSV 导出。
+
+## v0.11 Excel 交付依赖
+
+- openpyxl（MIT）：用于生成 `.xlsx` 工作簿、逐层 sheet、内部跳转与位置图表，不要求安装 Microsoft Excel 才能导出。https://openpyxl.readthedocs.io/
+- et-xmlfile（MIT）：openpyxl 的流式 XML 写入依赖。许可随 wheel 元数据收集到发布包。
+- SVG 由项目直接输出 XML 矢量路径，没有嵌入外部脚本或调用厂商程序。矢量坐标仍来自已导入二维子集，不构成制造精度或认证。
+
+## v0.12 独立实验性 BRD writer
+
+`src/viewbrd/writers/allegro.py` 根据固定开源解析源码的 17.x 记录布局实现字节保留式修改，按 GPL-3.0-or-later 提供。`native/allegro/main.cpp` 增加可选记录字节范围输出，不修改上游六个核心文件。没有链接或调用 Cadence 的程序、DLL、SKILL 或许可。保留未知记录不等于所有关联字段已被解释，实验写入能力不构成完整数据库兼容、设计/制造有效性声明。具体限制见 `docs/layout-copper-native.md`。

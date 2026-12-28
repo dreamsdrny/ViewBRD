@@ -17,7 +17,7 @@ class LayoutPanel(QWidget):
         title = QLabel("LAYOUT · 导入几何编辑")
         layout.addWidget(title)
         self.help = QLabel(
-            "开启布局编辑后，拖动元件；R 旋转 90°。\n原 BRD 不修改，保存为独立 .evpcb 工程。\n原有走线/铜皮不跟随、不重新填铜，移动后需重新连接。\n基础手动布线没有避障/DRC/推挤，不可用于制造签核。"
+            "开启布局编辑后，拖动元件；R 旋转 90°。\n保存 .evpcb 工程保留全部编辑。Layout 菜单提供独立实验性 BRD 另存（受限子集，原板不覆盖）。\n原有走线/铜皮不跟随、不重新填铜，移动后需重新连接。\n没有完整 DRC/工艺认证，不可直接用于生产。"
         )
         self.help.setWordWrap(True)
         self.help.setTextFormat(Qt.TextFormat.PlainText)

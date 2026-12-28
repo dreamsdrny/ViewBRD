@@ -1,5 +1,17 @@
 # Qiao_Layout — PCB 几何编辑与 Layout 测试版
 
+**v0.13.0 新增：线宽/线距查询（W）。** 打开 BRD 后按 W：按铜层列出全部线宽档位（段数/总长，mm/mil），点击档位或输入 5.5mil/4.0mm 等目标值即画布高亮并逐条定位对应走线；按目标间距（等于±公差或不大于）查询同层铜对象对（走线/焊盘/过孔/铜皮，可指定网络 A/B 如差分对）的边缘间距，点击结果定位两对象与间隙。基于导入几何近似，非设计规则、非 DRC。运行 `dist/0.13.0/Qiao_Layout/Qiao_Layout.exe`，便携包 `release/Qiao_Layout-0.13.0-windows-x64.zip`。以下保留历史版本记录。
+
+**v0.12.0：完全独立的铜皮覆盖/挖空/轮廓编辑、画布放盲孔/埋孔/通孔，以及受限的实验性二进制 BRD 另存。** 不调用 Cadence。静态正片铜皮和源板已有精确 padstack 模板的孔才可尝试原生另存；动态/负片/新焊盘栈等拒绝保存。**本软件往返不等于完整 CAD 数据库兼容或制造认证，原生另存仅供研发实验。** [操作与严格边界](docs/layout-copper-native.md)。新版 `dist/0.12.0/Qiao_Layout/Qiao_Layout.exe`，整包 `release/Qiao_Layout-0.12.0-windows-x64.zip`。以下保留历史版本记录。
+
+**v0.11.1：代码核查修复版。** 补齐精确匹配属性，防止相同几何掩盖孔类型、层跨度、尺寸或参考点变化；修复失败/取消后输入与结果错配、非铜区域失败项漏入分层结果、SVG 未定位限制项链接、非法参数和 Excel 非法数值/字符处理。**所有差异报告导出接口拒绝 `.json`（包括旧底层接口）**，保留 Excel / 单层 SVG / 全层 ZIP。运行 `dist/0.11.1/Qiao_Layout/Qiao_Layout.exe`，便携包 `release/Qiao_Layout-0.11.1-windows-x64.zip`。[核查记录](docs/development/10-comparison-audit.md)。旧工程、缓存与旧报告输入读取不删除。
+
+**v0.11.0：Excel 多 sheet + 单层 SVG / 逐层交付包，GUI 工程复核工作区重新整理。** 每层独立 sheet 和 SVG，统一 D 编号框注与坐标、前后字段、复核意见；默认交付不输出 JSON。左侧逐层目录、中间联动画布、下方差异与结构化字段，任务可取消，结果未认证不冒充制造签核。运行 `dist/0.11.0/Qiao_Layout/Qiao_Layout.exe`，便携包 `release/Qiao_Layout-0.11.0-windows-x64.zip`。[使用说明](docs/revision-comparison.md)。下方旧版记录保留。
+
+**v0.10.1：有效信息与可读报告增强。** 制造说明/板外图纸变化直接列出修改前后，重点提示表面处理等资料变化；新增中文结论、逐类/逐层与对象统计、HTML 离线报告、“定位重点变化”和清除筛选。修复未移动元件丝印的浮点变换误报。运行 `dist/0.10.1/Qiao_Layout/Qiao_Layout.exe`；便携包 `release/Qiao_Layout-0.10.1-windows-x64.zip`。两份 BRD 的核对不会自动读取同目录 Gerber/钻孔文件。[操作说明](docs/revision-comparison.md)。
+
+**v0.10.0 新增：版本核对工作区**。保留原查看/测量/Layout，菜单“版本核对”或 **Ctrl+Shift+D** 打开两个文件，核对元件、物理焊盘/过孔、走线、铜区/孔洞、板框及文字变化；支持左右联动、红旧绿新叠加、筛选定位、显式对齐及 JSON/CSV 报告。[使用与范围限制](docs/revision-comparison.md)。负片铜层真实铜面仍不支持完整判定，不宣称整板完全一致。源码启动用根目录 `启动查看器.bat`；新增功能可执行目录 `dist/0.10.0/Qiao_Layout/`，旧版 EXE 不会自动包含新增功能。
+
 **v0.9.0 · Qiao_Layout.exe**：新增圆形（如半径0.5mm）/矩形/自定义表面阻焊开窗、铜区宽高缩放（保留孔洞）与轮廓修改、明确起止铜层的盲孔/埋孔/通孔。保留元件布局、基础布线、撤销与 `.evpcb` 工程。**不写回 BRD，不自动填铜/避让、不提供 DRC 或工艺认证。** [操作与代码示例](docs/qiao-layout-0.9.md) · [独立编辑架构](docs/development/07-editing-architecture.md)。
 
 - 本机运行：`dist/0.9.0/Qiao_Layout/Qiao_Layout.exe`；旧版本目录保留。
@@ -14,9 +26,9 @@
 
 ## 可执行程序（普通用户）
 
-本机直接双击 **`dist/0.9.0/Qiao_Layout/Qiao_Layout.exe`**；复制到其他电脑请使用 **`release/Qiao_Layout-0.9.0-windows-x64.zip`**，整包解压运行。不需要 Python、Cadence、KiCad 或编译器；**必须保留 `_internal`**。
+本机直接双击 **`dist/0.13.0/Qiao_Layout/Qiao_Layout.exe`**；复制到其他电脑请使用 **`release/Qiao_Layout-0.13.0-windows-x64.zip`**，整包解压运行。不需要 Python、Cadence、KiCad 或编译器；**必须保留 `_internal`**。
 
-同版本源码：`release/Qiao_Layout-0.9.0-source.zip`。SHA-256 与大小见同版本校验清单 / manifest。程序未商业签名，Windows 可能提示未知发布者。本机隔离式结果见 `build/validation/report.json`，尚未在独立干净 Windows 虚拟机验收。
+同版本源码：`release/Qiao_Layout-0.13.0-source.zip`。SHA-256 与大小见同版本校验清单 / manifest。程序未商业签名，Windows 可能提示未知发布者。尚未在独立干净 Windows 虚拟机验收。
 
 ## 开发文档入口
 
@@ -65,6 +77,7 @@ Python 支持 3.11+，已在 Windows x64 / Python 3.12 验证。默认构建器�
 - 按位号、焊盘编号或网络名搜索；元件及其焊盘高亮、网络高亮和列表定位。
 - **基础两点测量**：距离、ΔX、ΔY，焊盘/过孔中心吸附、Alt 临时关闭；尚无铜边精确间距。
 - **边缘距离（D）**：按导入占用几何、走线宽度、孔洞计算最近点和距离；不是原设计精度保证或 DRC。负片层/已知未显示槽孔拒绝测量。
+- **线宽/线距查询（W）**：按铜层列出全部线宽档位（段数/总长），点击档位或输入目标值（mm/mil，含公差）匹配走线并画布高亮、逐条定位；按目标间距（等于±公差或不大于）查询同层铜对象对（走线/焊盘/过孔/铜皮，可按网络过滤）的边缘间距，点击结果定位两对象与间隙。基于导入几何近似，非设计规则、非 DRC。
 - **重叠选择**：左键候选列表、Tab/Shift+Tab 循环、悬停预选。
 - **质量报告（Ctrl+I）**：原始块、模型实体统计及省略/近似事件，不伪造完整性百分比。
 - **CSV 检查导出**：器件、网络对象、边缘测量记录，固定 mm 和公式注入防护。
@@ -116,6 +129,7 @@ skill vbExport("D:/your-path/board.brd.pcb.json")
 | 清除选择/测量 | Esc |
 | 清除网络高亮 | Ctrl+H |
 | 边缘距离 | D，点击对象 → Tab 选候选 → Enter 确认，重复选择 B |
+| 线宽/线距查询 | W，选铜层与线宽档位（或输入 5.5mil/4.0mm 等目标值）→ 画布高亮定位 |
 | 导入质量报告 | Ctrl+I |
 
 隐藏图层不参与拾取。器件列表点击后会显示其所在图层并定位。多层焊盘是分层对象，列表对象数包含每层的实例。

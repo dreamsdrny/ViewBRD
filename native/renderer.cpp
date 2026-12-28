@@ -33,6 +33,7 @@ struct Scene {
     std::vector<double> layerOpacity;
     std::vector<int> highlightedObjects;
     std::vector<int> layerKinds;
+    std::vector<uint8_t> objectVisibility;
 };
 
 static int buildNode(Scene& s,int begin,int end) {
@@ -125,11 +126,11 @@ static void stroke(uint32_t* pixels, int w, int h, Point a, Point b, double radi
     }
 }
 
-API int vb_version() { return 5; }
+API int vb_version() { return 6; }
 API void* vb_create() { try { return new Scene; } catch (...) { return nullptr; } }
 API void vb_destroy(void* scene) { delete static_cast<Scene*>(scene); }
 API void vb_clear(void* scene) { if (scene) {
-    auto& s=*static_cast<Scene*>(scene);s.items.clear();s.order.clear();s.nodes.clear();s.layerOpacity.clear();s.highlightedObjects.clear();s.layerKinds.clear();s.indexed=false;
+    auto& s=*static_cast<Scene*>(scene);s.items.clear();s.order.clear();s.nodes.clear();s.layerOpacity.clear();s.highlightedObjects.clear();s.layerKinds.clear();s.objectVisibility.clear();s.indexed=false;
 } }
 API int vb_finalize(void* scene) {
     if(!scene) return 0;
@@ -160,7 +161,13 @@ API void vb_layer_kinds(void* scene,int layer,int mask) {
     values[layer]=mask&255;
 }
 static bool typeVisible(const Scene& scene,const Primitive& q) {
+    if(q.object>=0 && size_t(q.object)<scene.objectVisibility.size() && !scene.objectVisibility[q.object])return false;
     return q.layer<0 || size_t(q.layer)>=scene.layerKinds.size() || (scene.layerKinds[q.layer]&(1<<q.type));
+}
+API void vb_object_visibility(void* scene,const uint8_t* visible,int count) {
+    if(!scene || count<0 || count>2000000 || (count && !visible))return;
+    auto& values=static_cast<Scene*>(scene)->objectVisibility;
+    values.clear();if(count)values.assign(visible,visible+count);
 }
 API void vb_highlight_objects(void* scene,const int* objects,int count) {
     if(!scene || count<0 || count>1000000 || (count && !objects))return;

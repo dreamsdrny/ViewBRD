@@ -3,8 +3,8 @@
 import hashlib
 from pathlib import Path
 
-from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QToolBar, QScrollArea
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QToolBar, QScrollArea, QProgressDialog
 
 from ...adapters import default_registry
 from ...design import DesignDocument
@@ -27,6 +27,10 @@ class LayoutController(QObject):
         self.registry = default_registry()
         self.editor = None
         self.project_path = ""
+        self.native_worker = None
+        self.native_progress = None
+        self._native_error = ""
+        self.close_after_native = False
         self.tool = LayoutTool(self)
         window.canvas.layout_tool = self.tool
         self.panel = LayoutPanel()
@@ -49,6 +53,7 @@ class LayoutController(QObject):
         self.save_as_action = window.action(
             "工程另存为…", lambda: self.save(save_as=True), "Ctrl+Shift+S"
         )
+        self.native_save_action = window.action("另存原生 BRD（独立实验性子集）…", self.save_native)
         self.delete_action = window.action("删除新增走线", self.delete_route, "Delete")
         for action in (
             self.edit_action,
@@ -73,6 +78,7 @@ class LayoutController(QObject):
             menu.addAction(action)
         menu.addAction(window.action("导出修改集…", self.export_changes))
         menu.addAction(window.action("表面开窗 / 铜区 / 盲埋孔", self.show_features))
+        menu.addAction(self.native_save_action)
         self.panel.apply.clicked.connect(self.apply_position)
         self.panel.lock.clicked.connect(self.toggle_locked)
         window.canvas.selected.connect(self.selection_changed)
@@ -125,7 +131,7 @@ class LayoutController(QObject):
         if not self.editor:
             self.edit_action.setChecked(False)
             return
-        if enabled and (self.window.loader or self.window.measure_worker):
+        if enabled and (self.window.loader or self.window.measure_worker or self.native_worker):
             self.edit_action.setChecked(False)
             self.error("导入/测量进行中，请稍后编辑")
             return
@@ -294,7 +300,7 @@ class LayoutController(QObject):
         canvas.invalidate()
 
     def execute(self, command):
-        if not self.enabled or self.window.loader or self.window.measure_worker:
+        if not self.enabled or self.window.loader or self.window.measure_worker or self.native_worker:
             self.error("请先开启布局编辑，并等待导入/测量结束")
             return False
         try:
@@ -373,7 +379,7 @@ class LayoutController(QObject):
             self.execute(DeleteTrack(self.window.board.objects[index].id))
 
     def travel(self, redo):
-        if not self.editor or self.window.loader or self.window.measure_worker:
+        if not self.editor or self.window.loader or self.window.measure_worker or self.native_worker:
             return
         self.tool.cancel()
         try:
@@ -387,10 +393,7 @@ class LayoutController(QObject):
         path = self.project_path if not save_as else ""
         if not path:
             path, _ = QFileDialog.getSaveFileName(
-                self.window,
-                "保存布局工程（不写回 BRD）",
-                self.window.board.name + ".evpcb",
-                "Evan Layout (*.evpcb)",
+                self.window, "保存布局工程（不写回 BRD）", self.window.board.name + ".evpcb", "Evan Layout (*.evpcb)",
             )
         if not path:
             return False
@@ -404,6 +407,70 @@ class LayoutController(QObject):
         except (BoardError, OSError) as exc:
             self.error(str(exc))
             return False
+
+    def save_native(self):
+        if not self.editor or self.native_worker or self.window.loader or self.window.measure_worker:
+            self.error("请打开原生 BRD，完成导入/测量后再保存")
+            return
+        source = self.editor.document.source_path
+        if not source or Path(source).suffix.lower() != ".brd":
+            self.error("独立保存需要原始 BRD 与哈希，演示板/显示 JSON 无法重建完整 BRD")
+            return
+        if not self.editor.document.has_geometry_edits() and not self.editor.document.moved():
+            self.error("没有几何修改，无需另存实验性 BRD；普通备份请复制原文件")
+            return
+        answer = QMessageBox.warning(
+            self.window, "独立 BRD 写入 · 实验性",
+            "不调用 Cadence。当前仅支持受限的 Allegro 17.x 静态正片铜皮、以及源板已存在完全匹配 padstack 的孔。\n"
+            "动态填铜/负片/任意新焊盘栈/移动元件/新增走线等不支持，遇到会拒绝保存，绝不忽略。\n"
+            "只通过本软件重新解析及几何核验，尚未验证其他 CAD 的数据库完整性或制造有效性。\n"
+            "请只作实验并保留 .evpcb 工程，不用于生产。确认另存新文件？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        path, _ = QFileDialog.getSaveFileName(self.window, "另存实验性原生 BRD（不覆盖原板）", Path(source).stem + "_edited.brd", "Allegro BRD (*.brd)")
+        if not path:
+            return
+        from ...services.native_save_worker import NativeSaveWorker
+
+        self.tool.cancel()
+        self.edit_action.setChecked(False)
+        self.route_action.setChecked(False)
+        self._native_error = ""
+        self.native_progress = QProgressDialog("读取原板并核验支持的操作…", "取消", 0, 0, self.window)
+        self.native_progress.setWindowTitle("独立 BRD 实验写入")
+        self.native_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self.native_progress.setMinimumDuration(0)
+        worker = NativeSaveWorker(self.editor.document, path, self.window)
+        self.native_worker = worker
+        self.native_progress.canceled.connect(worker.requestInterruption)
+        worker.progress.connect(self.native_progress.setLabelText)
+        worker.ready.connect(lambda saved: self.window.statusBar().showMessage("已另存实验性 BRD：" + saved + "；未完成数据库/制造认证"))
+        worker.failed.connect(self.native_save_failed)
+        worker.finished.connect(self.native_save_finished)
+        self.update_actions()
+        worker.start()
+
+    def native_save_failed(self, message):
+        self._native_error = message
+        self.error("未发布 BRD：" + message)
+
+    def native_save_finished(self):
+        if self.native_progress:
+            self.native_progress.close()
+            self.native_progress.deleteLater()
+        self.native_progress = None
+        worker, self.native_worker = self.native_worker, None
+        worker.deleteLater()
+        self.update_actions()
+        if self.close_after_native:
+            self.close_after_native = False
+            self.window.close()
+        elif self.window._closing:
+            self.window.close()
+        elif self._native_error:
+            QMessageBox.warning(self.window, "原生保存未完成，原板保持不变", self._native_error)
 
     def export_changes(self):
         if not self.editor:
@@ -442,7 +509,7 @@ class LayoutController(QObject):
         self.window.statusBar().showMessage(text)
 
     def update_actions(self):
-        available = self.editor is not None
+        available = self.editor is not None and self.native_worker is None
         for action in (
             self.edit_action,
             self.route_action,
@@ -454,6 +521,7 @@ class LayoutController(QObject):
         self.redo_action.setEnabled(available and self.editor.can_redo)
         self.rotate_action.setEnabled(available and self.enabled)
         self.delete_action.setEnabled(available and self.enabled)
+        self.native_save_action.setEnabled(available and not self.window.loader and not self.window.measure_worker)
         if self.window.board:
             dirty = " *" if available and self.editor.dirty else ""
             self.window.setWindowTitle(f"{APP_NAME} · {self.window.board.name}{dirty}")

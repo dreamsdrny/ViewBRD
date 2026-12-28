@@ -25,10 +25,19 @@ template<class T>static const T& data(const BLOCK_BASE& b){return dynamic_cast<c
 template<class T>static void array(std::ostream& o,const T& values){o<<'[';bool first=true;for(auto v:values){if(!first)o<<',';first=false;o<<v;}o<<']';}
 static void layer(std::ostream& o,LAYER_INFO l){o<<",\"layer\":["<<int(l.m_Class)<<','<<int(l.m_Subclass)<<']';}
 
-static void exportDB(const BRD_DB& db,std::ostream& o){
+static void exportDB(const BRD_DB& db,std::ostream& o,bool writeMap=false,size_t objectEnd=0){
     o<<std::setprecision(16)<<"{\"schema\":\"viewbrd-allegro-raw-1\",\"magic\":"<<db.m_Header->m_Magic
      <<",\"parsed_blocks_total\":"<<db.GetObjectCount()<<",\"units\":"<<int(db.m_Header->m_BoardUnits)<<",\"divisor\":"<<db.m_Header->m_UnitsDivisor
      <<",\"version\":";str(o,std::string(db.m_Header->m_AllegroVersion.data(),60));
+    if(writeMap){
+        o<<",\"write_map\":[";bool mf=true;
+        for(size_t i=0;i<db.m_Blocks.size();++i){const auto& b=*db.m_Blocks[i];
+            if(!mf)o<<',';mf=false;
+            size_t start=b.GetOffset()-1;
+            size_t end=i+1<db.m_Blocks.size()?db.m_Blocks[i+1]->GetOffset()-1:objectEnd;
+            o<<"{\"type\":"<<unsigned(b.GetBlockType())<<",\"key\":"<<b.GetKey()<<",\"offset\":"<<start<<",\"end\":"<<end<<'}';
+        }o<<']';
+    }
     o<<",\"layer_map\":[";bool first=true;
     for(size_t i=0;i<db.m_Header->m_LayerMap.size();++i){
         auto l=get<BLK_0x2A_LAYER_LIST>(db,db.m_Header->m_LayerMap[i].m_LayerList0x2A);if(!l)continue;
@@ -86,7 +95,10 @@ static void exportDB(const BRD_DB& db,std::ostream& o){
 }
 int main(int argc,char** argv){
     try{
-        if(argc!=3)throw std::runtime_error("usage: viewbrd_allegro input.brd output.json");
+        if(argc==2 && std::string(argv[1])=="--capabilities"){
+            std::cout<<"viewbrd-allegro-raw-1 write-map-1\n";return 0;
+        }
+        if(argc!=3 && !(argc==4 && std::string(argv[3])=="--write-map"))throw std::runtime_error("usage: viewbrd_allegro input.brd output.json [--write-map]");
         std::vector<uint8_t> bytes;
         if(std::string(argv[1])=="-"){
 #ifdef _WIN32
@@ -104,10 +116,19 @@ int main(int argc,char** argv){
         ALLEGRO::FILE_STREAM stream(bytes.data(),bytes.size());ALLEGRO::PARSER parser(stream,nullptr);
         auto db=parser.Parse();
         if(db->m_Header->m_FileRole!=1)throw std::runtime_error("This is not a board database (BRD file role required)");
-        if(std::string(argv[2])=="-")exportDB(*db,std::cout);
+        size_t objectEnd=bytes.size();
+        if(argc==4 && !db->m_Blocks.empty()){
+            ALLEGRO::FILE_STREAM tail(bytes.data(),bytes.size());
+            tail.Seek(db->m_Blocks.back()->GetOffset()-1);
+            ALLEGRO::BLOCK_PARSER lastParser(tail,db->m_FmtVer,db->m_Header->Get_0x27_End());
+            bool ended=false;auto last=lastParser.ParseBlock(ended);
+            if(!last || ended)throw std::runtime_error("Cannot locate final object extent");
+            objectEnd=tail.Position();
+        }
+        if(std::string(argv[2])=="-")exportDB(*db,std::cout,argc==4,objectEnd);
         else{
             std::ofstream output(argv[2],std::ios::binary);if(!output)throw std::runtime_error("Cannot create output");
-            exportDB(*db,output);output.flush();if(!output)throw std::runtime_error("Cannot write output");
+            exportDB(*db,output,argc==4,objectEnd);output.flush();if(!output)throw std::runtime_error("Cannot write output");
         }
         std::cerr<<"Parsed "<<db->GetObjectCount()<<" blocks, "<<db->m_StringTable.size()<<" strings\n";
         return 0;

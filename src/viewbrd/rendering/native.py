@@ -32,7 +32,7 @@ class NativeRenderer:
         self.lib = ct.CDLL(str(path))
         self.lib.vb_version.restype = ct.c_int
         self.lib.vb_version.argtypes = []
-        if self.lib.vb_version() != 5:
+        if self.lib.vb_version() != 6:
             raise RuntimeError("C++ 渲染库 ABI 版本不匹配，请重新构建")
         signatures = {
             "vb_version": (ct.c_int, []),
@@ -44,6 +44,7 @@ class NativeRenderer:
             "vb_recolor": (None, [ct.c_void_p, ct.c_int, ct.c_uint32]),
             "vb_layer_opacity": (None, [ct.c_void_p, ct.c_int, ct.c_double]),
             "vb_layer_kinds": (None, [ct.c_void_p, ct.c_int, ct.c_int]),
+            "vb_object_visibility": (None, [ct.c_void_p, ct.POINTER(ct.c_uint8), ct.c_int]),
             "vb_highlight_objects": (
                 None,
                 [ct.c_void_p, ct.POINTER(ct.c_int), ct.c_int],
@@ -130,6 +131,8 @@ class NativeRenderer:
         self.pour_mode = 0
         self.pour_opacity = 0.25
         self.hidden_kinds = set()
+        self.object_mask = None
+        self.object_lookup = {}
 
     def close(self):
         if getattr(self, "handle", None):
@@ -142,6 +145,8 @@ class NativeRenderer:
     def set_board(self, board: Board, cancelled=None):
         self.lib.vb_clear(self.handle)
         self.board = board
+        self.object_mask = None
+        self.object_lookup = {id(obj): index for index, obj in enumerate(board.objects)}
         self.layer_ids = {layer.id: i for i, layer in enumerate(board.layers)}
         self.layer_opacity = {layer.id: 1.0 for layer in board.layers}
         self.layer_masks = {layer.id: ALL_TYPES for layer in board.layers}
@@ -241,11 +246,19 @@ class NativeRenderer:
 
     def object_visible(self, obj):
         return (
-            bool(self.visible[self.layer_ids[obj.layer]])
+            (self.object_mask is None or self.object_mask[self.object_lookup[id(obj)]])
+            and bool(self.visible[self.layer_ids[obj.layer]])
             and self.layer_opacity[obj.layer] > 0
             and bool(self.layer_masks[obj.layer] & TYPE_BITS[obj.kind])
             and not (obj.kind == "polygon" and self.pour_mode == 2)
         )
+
+    def set_object_visibility(self, values=None):
+        if values is not None and len(values) != len(self.board.objects):
+            raise ValueError("Object visibility count does not match scene")
+        self.object_mask = list(values) if values is not None else None
+        data = (ct.c_uint8 * len(values))(*(int(v) for v in values)) if values is not None else (ct.c_uint8 * 0)()
+        self.lib.vb_object_visibility(self.handle, data, len(data))
 
     def set_style(self, active_layer=None, pour_mode=None, opacity=None):
         if active_layer is not None:
