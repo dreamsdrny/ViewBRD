@@ -1,12 +1,12 @@
 """Explicit adapter registration permits alternate implementations without UI changes."""
 
-import hashlib
 from pathlib import Path
 from typing import Protocol
 
 from ..design.document import DesignDocument
 from ..domain.errors import BoardError
-from ..services.board_io import load_board
+from ..domain.limits import MAX_INPUT_BYTES
+from ..services.board_io import file_sha256, load_board
 from .project import ProjectAdapter, atomic_json
 
 
@@ -27,18 +27,63 @@ class GeometryImporter:
     id = "standalone-geometry"
 
     def accepts(self, path):
-        return Path(path).suffix.lower() in (".brd", ".kicad_pcb", ".json")
+        path = Path(path)
+        if path.suffix.lower() in (".brd", ".kicad_pcb", ".json"):
+            return True
+        from ..importers.gerber import GERBER_EXTENSIONS, looks_like_gerber
+
+        if path.suffix.lower() in GERBER_EXTENSIONS:
+            return True
+        try:
+            with path.open("rb") as stream:
+                header = stream.read(1024)
+        except OSError:
+            return False
+        return looks_like_gerber(header)
 
     def load(self, path, **kwargs):
         path = Path(path).resolve()
-        if path.stat().st_size > 256 * 1024 * 1024:
-            raise BoardError("输入文件超过 256 MB")
-        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        if path.stat().st_size > MAX_INPUT_BYTES:
+            raise BoardError("输入文件超过 2 GB")
+        before = file_sha256(path)
         board = load_board(path, **kwargs)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != before:
+        if file_sha256(path) != before:
             raise BoardError("读取期间源文件变化，请重新导入")
         return DesignDocument(
             board, source_path=str(path), source_sha256=before, adapter=self.id
+        )
+
+
+class GerberFolderImporter:
+    """Load a folder of Gerber artwork as one multi-layer board."""
+
+    id = "gerber-folder"
+
+    def accepts(self, path):
+        from ..importers.gerber import collect_gerber_files
+
+        path = Path(path)
+        if not path.is_dir():
+            return False
+        try:
+            return bool(collect_gerber_files(path))
+        except OSError:
+            return False
+
+    def load(self, path, **kwargs):
+        from ..importers.gerber import collect_gerber_files, load_gerber_set
+
+        path = Path(path).resolve()
+        files = collect_gerber_files(path)
+        if not files:
+            raise BoardError("文件夹中没有可识别的 Gerber 光绘文件")
+        board = load_gerber_set(
+            files,
+            progress=kwargs.get("progress"),
+            cancelled=kwargs.get("cancelled"),
+        )
+        return DesignDocument(
+            board, source_path=str(path), source_sha256="", adapter=self.id
         )
 
 
@@ -82,8 +127,13 @@ class AdapterRegistry:
 
     def load(self, path, **kwargs):
         path = Path(path)
-        if not path.is_file() or path.stat().st_size > 256 * 1024 * 1024:
-            raise BoardError("文件不存在或超过 256 MB")
+        if path.is_dir():
+            for adapter in self.importers:
+                if adapter.accepts(path):
+                    return adapter.load(path, **kwargs)
+            raise BoardError("文件夹中没有可识别的 Gerber 光绘文件")
+        if not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
+            raise BoardError("文件不存在或超过 2 GB")
         for adapter in self.importers:
             if adapter.accepts(path):
                 return adapter.load(path, **kwargs)
@@ -104,6 +154,7 @@ def default_registry():
     registry = AdapterRegistry()
     project = ProjectAdapter()
     registry.register_importer(project)
+    registry.register_importer(GerberFolderImporter())
     registry.register_importer(GeometryImporter())
     registry.register_exporter(project)
     registry.register_exporter(ChangeSetExporter())

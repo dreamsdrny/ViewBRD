@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from ..comparison import compare_boards
 from ..comparison.display import make_display_board
 from ..domain.errors import BoardError, ImportCancelled
+from ..domain.limits import MAX_INPUT_BYTES
 from ..importers.allegro_geometry import ADAPTER_VERSION
 from ..rendering.native import NativeRenderer
 from .board_io import load_board
@@ -38,8 +39,8 @@ class ComparisonLoader(QThread):
             boards, sources = [], {}
             for name, filename in zip(("baseline", "target"), self.paths):
                 path = Path(filename).resolve()
-                if not path.is_file() or path.stat().st_size > 256 * 1024 * 1024:
-                    raise BoardError("输入文件不存在或超过 256 MB，请重新选择")
+                if not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
+                    raise BoardError("输入文件不存在或超过 2 GB，请重新选择")
                 self.progress.emit(f"读取 {'基准' if name == 'baseline' else '目标'}：{path.name}")
                 digest = source_hash(path, self.isInterruptionRequested)
                 board = load_board(path, progress=self.progress.emit, cancelled=self.isInterruptionRequested)

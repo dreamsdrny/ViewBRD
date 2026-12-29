@@ -56,7 +56,7 @@ docs/development/ 当前开发文档
 
 ## 文件路由和解析协议
 
-`load_board(path, native_brd=True, progress=None, cancelled=None, refresh=False)` 是统一入口：文件大小限制 256 MB、精确剥除 UTF-8 BOM、文件头识别，然后加载 JSON/KiCad/独立 BRD。
+`load_board(path, native_brd=True, progress=None, cancelled=None, refresh=False)` 是统一入口：文件大小限制 2 GB、精确剥除 UTF-8 BOM、文件头识别，然后加载 JSON/KiCad/独立 BRD。
 
 原生 BRD 流程：
 

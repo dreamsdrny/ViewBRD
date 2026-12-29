@@ -352,7 +352,7 @@ def test_comparison_loader_rejects_oversize_before_hashing(workspace, tmp_path, 
 
     oversized = tmp_path / "oversized.brd"
     with oversized.open("wb") as stream:
-        stream.truncate(256 * 1024 * 1024 + 1)
+        stream.truncate(module.MAX_INPUT_BYTES + 1)
     def should_not_hash(*args):
         raise AssertionError("oversized input must be rejected before hashing")
     monkeypatch.setattr(module, "source_hash", should_not_hash)
@@ -360,4 +360,4 @@ def test_comparison_loader_rejects_oversize_before_hashing(workspace, tmp_path, 
     failed, finished = QSignalSpy(worker.failed), QSignalSpy(worker.finished)
     worker.start()
     wait_spy(finished)
-    assert failed.count() == 1 and "256 MB" in failed.at(0)[0]
+    assert failed.count() == 1 and "2 GB" in failed.at(0)[0]

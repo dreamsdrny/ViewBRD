@@ -1,5 +1,6 @@
 // ViewBRD independent BRD bridge. GPL-3.0-or-later, 2026-11-20.
 #include "convert/allegro_parser.h"
+#include "geometry.h"
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -10,6 +11,9 @@
 #include <fcntl.h>
 #endif
 using namespace ALLEGRO;
+
+// Keep in sync with viewbrd.domain.limits.MAX_INPUT_BYTES (2 GB).
+static constexpr size_t kMaxInputBytes=size_t(2)*1024*1024*1024;
 
 static void str(std::ostream& out,const std::string& s){
     out<<'"';for(unsigned char c:s){
@@ -96,28 +100,39 @@ static void exportDB(const BRD_DB& db,std::ostream& o,bool writeMap=false,size_t
 int main(int argc,char** argv){
     try{
         if(argc==2 && std::string(argv[1])=="--capabilities"){
-            std::cout<<"viewbrd-allegro-raw-1 write-map-1\n";return 0;
+            std::cout<<"viewbrd-allegro-raw-1 write-map-1 scene-1\n";return 0;
         }
-        if(argc!=3 && !(argc==4 && std::string(argv[3])=="--write-map"))throw std::runtime_error("usage: viewbrd_allegro input.brd output.json [--write-map]");
+        bool scene=argc==4 && std::string(argv[3])=="--scene";
+        bool writeMap=argc==4 && std::string(argv[3])=="--write-map";
+        if(argc!=3 && !scene && !writeMap)throw std::runtime_error("usage: viewbrd_allegro input.brd output.json [--write-map|--scene]");
         std::vector<uint8_t> bytes;
         if(std::string(argv[1])=="-"){
 #ifdef _WIN32
             _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
 #endif
             char buffer[65536];while(std::cin){std::cin.read(buffer,sizeof(buffer));auto count=std::cin.gcount();
-                if(bytes.size()+size_t(count)>256*1024*1024)throw std::runtime_error("Input exceeds 256 MB");
+                if(bytes.size()+size_t(count)>kMaxInputBytes)throw std::runtime_error("Input exceeds 2 GB");
                 bytes.insert(bytes.end(),buffer,buffer+count);}
         }else{
             std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
             if(!f)throw std::runtime_error("Cannot open board");
-            auto size=f.tellg();if(size<=0 || size>256*1024*1024)throw std::runtime_error("Invalid file size");
+            auto size=f.tellg();if(size<=0 || size>std::streamoff(kMaxInputBytes))throw std::runtime_error("Invalid file size");
             bytes.resize(static_cast<size_t>(size));f.seekg(0);f.read(reinterpret_cast<char*>(bytes.data()),size);
         }
         ALLEGRO::FILE_STREAM stream(bytes.data(),bytes.size());ALLEGRO::PARSER parser(stream,nullptr);
         auto db=parser.Parse();
         if(db->m_Header->m_FileRole!=1)throw std::runtime_error("This is not a board database (BRD file role required)");
+        if(scene){
+            if(std::string(argv[2])=="-")exportScene(*db,std::cout);
+            else{
+                std::ofstream output(argv[2],std::ios::binary);if(!output)throw std::runtime_error("Cannot create output");
+                exportScene(*db,output);output.flush();if(!output)throw std::runtime_error("Cannot write output");
+            }
+            std::cerr<<"Converted "<<db->GetObjectCount()<<" blocks to native scene\n";
+            return 0;
+        }
         size_t objectEnd=bytes.size();
-        if(argc==4 && !db->m_Blocks.empty()){
+        if(writeMap && !db->m_Blocks.empty()){
             ALLEGRO::FILE_STREAM tail(bytes.data(),bytes.size());
             tail.Seek(db->m_Blocks.back()->GetOffset()-1);
             ALLEGRO::BLOCK_PARSER lastParser(tail,db->m_FmtVer,db->m_Header->Get_0x27_End());
@@ -125,10 +140,10 @@ int main(int argc,char** argv){
             if(!last || ended)throw std::runtime_error("Cannot locate final object extent");
             objectEnd=tail.Position();
         }
-        if(std::string(argv[2])=="-")exportDB(*db,std::cout,argc==4,objectEnd);
+        if(std::string(argv[2])=="-")exportDB(*db,std::cout,writeMap,objectEnd);
         else{
             std::ofstream output(argv[2],std::ios::binary);if(!output)throw std::runtime_error("Cannot create output");
-            exportDB(*db,output,argc==4,objectEnd);output.flush();if(!output)throw std::runtime_error("Cannot write output");
+            exportDB(*db,output,writeMap,objectEnd);output.flush();if(!output)throw std::runtime_error("Cannot write output");
         }
         std::cerr<<"Parsed "<<db->GetObjectCount()<<" blocks, "<<db->m_StringTable.size()<<" strings\n";
         return 0;

@@ -223,6 +223,42 @@ def test_native_binary_error_never_uses_vendor_or_sidecar(tmp_path, monkeypatch)
     assert path.read_bytes() == b"invalid-binary"
 
 
+def _minimal_scene():
+    """A tiny valid native scene (one track) for cache-behaviour tests."""
+    import struct
+
+    header = json.dumps({
+        "schema": "viewbrd-scene-1", "units": "mm", "name": "Allegro",
+        "layers": [{"id": "ETCH/TOP", "name": "ETCH/TOP", "color": "#f47778",
+                    "kind": "copper", "visible": True, "role": ""}],
+        "nets": [], "notes": [], "negative_layers": [], "raw_blocks": 1,
+        "parser_blocks_total": 1, "coordinate_resolution_mm": 0.001,
+        "raw_by_type": {"0x05": 1},
+    }).encode("utf-8")
+
+    def s(text):
+        data = text.encode("utf-8")
+        return struct.pack("<I", len(data)) + data
+
+    payload = bytearray()
+    payload += struct.pack("<B", 2)          # track
+    payload += struct.pack("<I", 0)          # layer index
+    payload += struct.pack("<i", -1)         # no net
+    payload += struct.pack("<B", 0)          # rect
+    payload += struct.pack("<6d", 0, 0, 0.1, 0, 0, 0)
+    payload += s("") + s("") + s("") + s("")
+    payload += struct.pack("<I", 1)          # one property
+    payload += s("source_key") + struct.pack("<B", 1) + struct.pack("<q", 1)
+    payload += struct.pack("<I", 2) + struct.pack("<4d", 0, 0, 1, 0)
+    payload += struct.pack("<I", 0)          # no holes
+    out = bytearray(b"VBSCENE1")
+    out += struct.pack("<I", 1)
+    out += struct.pack("<I", len(header)) + header
+    out += struct.pack("<I", 1)
+    out += struct.pack("<I", len(payload)) + payload
+    return bytes(out)
+
+
 def test_cache_uses_only_own_parser_hash(tmp_path, monkeypatch):
     source = tmp_path / "中文输入.brd"
     source.write_bytes(b"opaque-fixture")
@@ -236,7 +272,7 @@ def test_cache_uses_only_own_parser_hash(tmp_path, monkeypatch):
             assert Path(command[0]).resolve() == allegro.parser_path().resolve()
             assert kwargs["stdin"].read() == source.read_bytes()
             calls.append(command)
-            kwargs["stdout"].write(json.dumps(raw_board()).encode())
+            kwargs["stdout"].write(_minimal_scene())
 
         def poll(self):
             return 0

@@ -13,7 +13,7 @@ from ..domain.model import Board, Entity, Layer
 from .allegro_validation import validate_raw
 from .allegro_primitives import segment_points, transform_point
 
-ADAPTER_VERSION = 8
+ADAPTER_VERSION = 9
 TAU = math.tau
 CLASS_NAMES = {
     1: "BOARD GEOMETRY",
@@ -81,6 +81,49 @@ def decode_bytes(text):
         except UnicodeError:
             pass
     return raw.decode("utf-8", errors="replace").rstrip("\x00")
+
+
+def build_warnings_report(notes, negative_layers, raw_blocks, parser_blocks_total,
+                          raw_by_type, represented_source_blocks, coordinate_resolution_mm=None):
+    """Shared warnings/import_report assembly for the Python and native paths."""
+    warnings = [f"{note}：{count}" for note, count in sorted(notes.items())]
+    warnings.append(
+        "原生 BRD 独立解析：项目内集成 KiCad GPL 源码；不调用 Cadence、KiCad 程序或许可。圆弧约 0.025 mm 离散，文字替代字体；版本与复杂 padstack 需实板验证，不用于制造签核。"
+    )
+    report = {
+        "origin": "standalone-allegro",
+        "status": "limited",
+        "source_precision": {
+            "coordinate_resolution_mm": coordinate_resolution_mm,
+            "rotation_resolution_deg": 0.001,
+            "arc_nominal_step_mm": 0.025,
+            "arc_max_segments": 8192,
+            "round_pad_segments": 48,
+            "curve_error_bound_mm": None,
+            "note": "路径采样步长不是最大轮廓误差；未提供原设计精度认证。",
+        },
+        "raw_blocks": raw_blocks,
+        "parser_blocks_total": parser_blocks_total,
+        "raw_by_type": raw_by_type,
+        "represented_source_blocks": represented_source_blocks,
+        "negative_layers": negative_layers,
+        "issues": [
+            {
+                "message": note,
+                "count": count,
+                "category": "omitted" if "省略" in note else "unsupported",
+            }
+            for note, count in sorted(notes.items())
+        ],
+        "limitations": [
+            "原始块、实体和 padstack 层实例不是一对一；没有完整性百分比。",
+            "圆弧按约 0.025 mm 路径步长离散；圆形焊盘为多边形近似。",
+            "文字为替代字体，器件外形为包围盒近似。",
+            "负片铜层未反相重建；槽孔方向/偏置、异形/flash padstack 需对照。",
+            "当前结果仅为二维查看模型，不能用于制造签核。",
+        ],
+    }
+    return warnings, report
 
 
 def convert_raw(raw, cancelled=None) -> Board:
@@ -642,49 +685,12 @@ def convert_raw(raw, cancelled=None) -> Board:
                 "body": "parsed child geometry bounding box",
             },
         )
-    warnings = [f"{note}：{count}" for note, count in sorted(notes.items())]
-    warnings.append(
-        "原生 BRD 独立解析：项目内集成 KiCad GPL 源码；不调用 Cadence、KiCad 程序或许可。圆弧约 0.025 mm 离散，文字替代字体；版本与复杂 padstack 需实板验证，不用于制造签核。"
+    warnings, report = build_warnings_report(
+        notes, negative_layers, len(raw["blocks"]), raw.get("parsed_blocks_total"),
+        dict(Counter(f"0x{b['type']:02x}" for b in raw["blocks"])),
+        len({o.properties.get("source_key") for o in objects if o.properties.get("source_key")}),
+        scale,
     )
-    report = {
-        "origin": "standalone-allegro",
-        "status": "limited",
-        "source_precision": {
-            "coordinate_resolution_mm": scale,
-            "rotation_resolution_deg": 0.001,
-            "arc_nominal_step_mm": 0.025,
-            "arc_max_segments": 8192,
-            "round_pad_segments": 48,
-            "curve_error_bound_mm": None,
-            "note": "路径采样步长不是最大轮廓误差；未提供原设计精度认证。",
-        },
-        "raw_blocks": len(raw["blocks"]),
-        "parser_blocks_total": raw.get("parsed_blocks_total"),
-        "raw_by_type": dict(Counter(f"0x{b['type']:02x}" for b in raw["blocks"])),
-        "represented_source_blocks": len(
-            {
-                o.properties.get("source_key")
-                for o in objects
-                if o.properties.get("source_key")
-            }
-        ),
-        "negative_layers": negative_layers,
-        "issues": [
-            {
-                "message": note,
-                "count": count,
-                "category": "omitted" if "省略" in note else "unsupported",
-            }
-            for note, count in sorted(notes.items())
-        ],
-        "limitations": [
-            "原始块、实体和 padstack 层实例不是一对一；没有完整性百分比。",
-            "圆弧按约 0.025 mm 路径步长离散；圆形焊盘为多边形近似。",
-            "文字为替代字体，器件外形为包围盒近似。",
-            "负片铜层未反相重建；槽孔方向/偏置、异形/flash padstack 需对照。",
-            "当前结果仅为二维查看模型，不能用于制造签核。",
-        ],
-    }
     return board_from_dict(
         {
             "schema": "viewbrd-1",

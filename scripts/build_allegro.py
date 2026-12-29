@@ -28,6 +28,7 @@ args = [
     str(source),
     str(parser_source),
     str(source / "convert/allegro_db.cpp"),
+    str(root / "native/allegro/geometry.cpp"),
     str(root / "native/allegro/main.cpp"),
     "-o",
     str(out / name),

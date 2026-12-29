@@ -1,3 +1,3 @@
 """ViewBRD — a read-only PCB inspection application."""
 
-__version__ = "0.13.0"
+__version__ = "0.14.1"

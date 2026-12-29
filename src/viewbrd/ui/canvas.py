@@ -4,10 +4,16 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget, QMenu, QApplication
 
 from ..rendering.native import NativeRenderer
+from ..services.labels import (
+    PIN_MIN_PX,
+    collect_net_labels,
+    collect_pad_annotations,
+    declutter,
+)
 from ..services.queries import format_length
 
 
@@ -42,6 +48,8 @@ class BoardCanvas(QWidget):
         self.snap_point = None
         self.text_objects = []
         self.snap_cells = {}
+        self.net_objects = {}
+        self._max_pad_size = 0.0
         self._frame_key = None
         self._image = None
         self._right_press = None
@@ -54,6 +62,9 @@ class BoardCanvas(QWidget):
         # Bulk query overlays: matched track indices and one spacing pair.
         self.query_indices = []
         self.query_pair = None
+        # Screen-space annotation labels (view-menu toggles).
+        self.show_pin_labels = True
+        self.show_net_labels = True
         self.candidate_indices = []
         self.candidate_point = None
         self.hover_index = -1
@@ -66,7 +77,13 @@ class BoardCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(400, 300)
 
-    def set_board(self, board, prepared_renderer=None):
+    def set_board(self, board, prepared_renderer=None, fit=True):
+        # Keep the current viewport when re-opening artwork (e.g. switching
+        # Gerber layers of the same board) so a zoomed-in inspection is not
+        # reset to the whole panel on every load.
+        previous_view = (
+            (self.scale, self.cx, self.cy) if self.board is not None else None
+        )
         if prepared_renderer is not None:
             previous = self.renderer
             self.renderer = prepared_renderer
@@ -89,12 +106,24 @@ class BoardCanvas(QWidget):
                 (math.floor(obj.x / 10), math.floor(obj.y / 10)), []
             ).append(obj)
         self.snap_cells = {}
+        self.net_objects = {}
+        self._max_pad_size = 0.0
         for obj in board.objects:
             if obj.kind in ("pad", "via"):
                 cell = (math.floor(obj.x / 5), math.floor(obj.y / 5))
                 self.snap_cells.setdefault(cell, []).append(obj)
+            if obj.net:
+                self.net_objects.setdefault(obj.net, []).append(obj)
+            if obj.kind == "pad":
+                self._max_pad_size = max(
+                    self._max_pad_size, obj.width, obj.height or obj.width
+                )
         self.invalidate()
-        self.fit()
+        if fit or previous_view is None:
+            self.fit()
+        else:
+            self.scale, self.cx, self.cy = previous_view
+            self.update()
 
     def invalidate(self):
         self._frame_key = None
@@ -206,6 +235,188 @@ class BoardCanvas(QWidget):
 
     def length(self, value, precision=3):
         return format_length(value, self.units, precision)
+
+    def _view_rect(self):
+        half_w = self.width() / (2 * self.scale)
+        half_h = self.height() / (2 * self.scale)
+        return (
+            self.cx - half_w,
+            self.cy - half_h,
+            self.cx + half_w,
+            self.cy + half_h,
+        )
+
+    def _label_point(self, x, y, width):
+        point = self.screen((x, y))
+        if self.bottom_view:
+            return QPointF(width - point.x(), point.y())
+        return point
+
+    def _draw_label_chip(self, painter, point, text, color):
+        metrics = painter.fontMetrics()
+        advance = metrics.horizontalAdvance(text)
+        rect = QRectF(
+            point.x() - advance / 2 - 3,
+            point.y() - metrics.height() / 2 - 1,
+            advance + 6,
+            metrics.height() + 2,
+        )
+        painter.setPen(QPen(QColor("#161b20"), 1))
+        painter.setBrush(QColor(18, 22, 26, 205))
+        painter.drawRoundedRect(rect, 3, 3)
+        painter.setPen(color)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _draw_pad_annotations(self, painter, width):
+        """Pin number + net name on each pad, adaptive size, decluttered.
+
+        Pin chips sit on the pad centre; net names run along the pad's long
+        axis (vertical pads get vertical text) so narrow-pitch connectors stay
+        readable. Font sizes derive from the pad size, and a greedy screen-space
+        pass drops lower-priority chips in dense regions instead of piling up.
+        """
+        if not (self.show_pin_labels or self.show_net_labels):
+            return
+        # Fast path for zoomed-out views where no pad is large enough.
+        if self._max_pad_size * self.scale < PIN_MIN_PX:
+            return
+        viewport = self._view_rect()
+        cell = 5
+        x0, x1 = (
+            math.floor(viewport[0] / cell),
+            math.floor(viewport[2] / cell),
+        )
+        y0, y1 = (
+            math.floor(viewport[1] / cell),
+            math.floor(viewport[3] / cell),
+        )
+        candidates = [
+            obj
+            for cx in range(x0, x1 + 1)
+            for cy in range(y0, y1 + 1)
+            for obj in self.snap_cells.get((cx, cy), ())
+        ]
+        annotations = collect_pad_annotations(candidates, viewport, self.scale)
+        if not annotations:
+            return
+        # Keep the selected/hovered pad's labels on top of the declutter order.
+        focus = None
+        if 0 <= self.selection < len(self.board.objects):
+            focus = self.board.objects[self.selection]
+        if self.hover_index >= 0 and self.hover_index < len(self.board.objects):
+            focus = self.board.objects[self.hover_index]
+        if focus is not None:
+            annotations.sort(key=lambda a: (a.source is not focus, -a.priority))
+
+        metrics_cache: dict[int, QFontMetrics] = {}
+
+        def metrics(px):
+            if px not in metrics_cache:
+                font = QFont("Segoe UI")
+                font.setPixelSize(px)
+                metrics_cache[px] = QFontMetrics(font)
+            return metrics_cache[px]
+
+        plans = []
+        for ann in annotations:
+            obj = ann.source
+            if not self.renderer.object_visible(obj):
+                continue
+            if self.renderer.layer_opacity[obj.layer] <= 0:
+                continue
+            center = self._label_point(obj.x, obj.y, width)
+            cx, cy = center.x(), center.y()
+            has_pin = self.show_pin_labels and ann.pin
+            pin_chip_w = pin_chip_h = 0.0
+            if has_pin:
+                m = metrics(ann.pin_font_px)
+                pin_chip_w = m.horizontalAdvance(ann.pin) + 6
+                pin_chip_h = m.height() + 2
+                plans.append(
+                    (
+                        (cx - pin_chip_w / 2, cy - pin_chip_h / 2, cx + pin_chip_w / 2, cy + pin_chip_h / 2),
+                        QPointF(cx, cy),
+                        ann.pin,
+                        ann.pin_font_px,
+                        QColor("#ffd773"),
+                        0.0,
+                    )
+                )
+            if self.show_net_labels and ann.net:
+                m = metrics(ann.net_font_px)
+                advance = m.horizontalAdvance(ann.net)
+                chip_w = advance + 6
+                chip_h = m.height() + 2
+                # Run the net name along the pad's long axis so narrow-pitch
+                # connectors still fit a readable label (vertical pads -> vertical text).
+                height = obj.height or obj.width
+                extra = 0.0 if obj.width >= height else 90.0
+                theta = math.radians(obj.rotation + extra)
+                dx, dy = math.cos(theta), math.sin(theta)
+                sx, sy = (-dx, -dy) if self.bottom_view else (dx, -dy)
+                angle = math.degrees(math.atan2(sy, sx))
+                if has_pin:
+                    pin_extent = abs(pin_chip_w * sx) + abs(pin_chip_h * sy)
+                    offset = pin_extent / 2 + advance / 2 + 8
+                else:
+                    offset = 0.0
+                ncx, ncy = cx + sx * offset, cy + sy * offset
+                aabb = self._rotated_rect_aabb(ncx, ncy, chip_w, chip_h, angle)
+                plans.append(
+                    (aabb, QPointF(ncx, ncy), ann.net, ann.net_font_px, QColor("#7ee2ce"), angle)
+                )
+        if not plans:
+            return
+        for index in declutter([plan[0] for plan in plans], padding=2.0):
+            _, point, text, px, color, angle = plans[index]
+            font = QFont("Segoe UI")
+            font.setPixelSize(px)
+            painter.setFont(font)
+            if angle:
+                painter.save()
+                painter.translate(point)
+                painter.rotate(angle)
+                self._draw_label_chip(painter, QPointF(0, 0), text, color)
+                painter.restore()
+            else:
+                self._draw_label_chip(painter, point, text, color)
+
+    @staticmethod
+    def _rotated_rect_aabb(cx, cy, w, h, angle_deg):
+        a = math.radians(angle_deg)
+        ca, sa = math.cos(a), math.sin(a)
+        hw, hh = w / 2, h / 2
+        xs, ys = [], []
+        for x, y in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)):
+            xs.append(cx + x * ca - y * sa)
+            ys.append(cy + x * sa + y * ca)
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def _draw_net_labels(self, painter, width):
+        if not self.show_net_labels:
+            return
+        net = self.net
+        if not net and 0 <= self.selection < len(self.board.objects):
+            net = self.board.objects[self.selection].net
+        if not net or net not in self.net_objects:
+            return
+        labels = collect_net_labels(self.net_objects[net], net, self._view_rect())
+        if not labels:
+            return
+        font = QFont("Segoe UI")
+        font.setPixelSize(12)
+        painter.setFont(font)
+        for label in labels:
+            if not self.renderer.object_visible(label.source):
+                continue
+            if self.renderer.layer_opacity[label.source.layer] <= 0:
+                continue
+            self._draw_label_chip(
+                painter,
+                self._label_point(label.x, label.y, width),
+                label.text,
+                QColor("#7ee2ce"),
+            )
 
     def fit(self):
         if not self.board:
@@ -369,6 +580,12 @@ class BoardCanvas(QWidget):
                     )
                     painter.drawText(QPointF(offset, 0), obj.text)
                     painter.restore()
+        if self.board:
+            # Screen-space annotation chips: pin numbers and net names.
+            painter.save()
+            self._draw_pad_annotations(painter, w)
+            self._draw_net_labels(painter, w)
+            painter.restore()
         if self.board:
             for index, color in (
                 (self.hover_index, "#ffc96b"),

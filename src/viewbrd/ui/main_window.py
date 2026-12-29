@@ -99,6 +99,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.canvas)
         self._toolbar()
         self._panels()
+        # Sync persisted annotation toggles (view menu) onto the canvas.
+        self.canvas.show_pin_labels = self.pin_label_action.isChecked()
+        self.canvas.show_net_labels = self.net_label_action.isChecked()
         from .editing.controller import LayoutController
 
         self.layout_editor = LayoutController(self)
@@ -222,6 +225,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(badge)
         file_menu = self.menuBar().addMenu("文件")
         file_menu.addAction(open_action)
+        file_menu.addAction(self.action("打开 Gerber 文件夹…", self.choose_gerber_folder))
         file_menu.addAction(self.action("打开合成演示板", self.open_demo))
         self.recent_menu = file_menu.addMenu("最近打开")
         self.update_recents()
@@ -272,6 +276,16 @@ class MainWindow(QMainWindow):
         view_menu = self.view_menu = self.menuBar().addMenu("视图")
         view_menu.addAction(self.highlight_action)
         view_menu.addAction(self.width_query_action)
+        self.pin_label_action = self.action(
+            "引脚编号标注", self.set_pin_labels, checkable=True
+        )
+        self.pin_label_action.setChecked(self.settings.value("pin_labels", True, type=bool))
+        view_menu.addAction(self.pin_label_action)
+        self.net_label_action = self.action(
+            "网络名标注（焊盘/选中网络）", self.set_net_labels, checkable=True
+        )
+        self.net_label_action.setChecked(self.settings.value("net_labels", True, type=bool))
+        view_menu.addAction(self.net_label_action)
         view_menu.addAction(
             self.action("顶面预设", lambda: self.side_preset(False), "Ctrl+1")
         )
@@ -300,7 +314,9 @@ class MainWindow(QMainWindow):
                     self,
                     "操作说明",
                     "滚轮：以光标为中心缩放\n中键 / 右键拖动 / 空格+拖动：平移\n左键：选择对象\nF：适合窗口  M：测量  G：网格  Esc：清除选择/测量\n"
-                    "H：高亮选中对象网络  B：底面镜像\n网络双击：定位整条网络；图层双击：仅显示该铜层\n"
+                    "H：高亮选中对象网络  B：底面镜像\n"
+                    "引脚编号标注默认开启（焊盘放大后显示）；点击走线或高亮网络时沿线显示网络名；两者均可在视图菜单开关。\n"
+                    "网络双击：定位整条网络；图层双击：仅显示该铜层\n"
                     "D：边缘距离；点击对象，Tab 切换重叠候选，Enter 确认 A/B。\n"
                     "W：线宽/线距查询；选铜层和线宽档位（或输入 5.5mil 等目标值），"
                     "匹配走线画布高亮定位；线距按目标值查对象对。\n"
@@ -544,8 +560,8 @@ class MainWindow(QMainWindow):
             "已恢复上一次的图层及对象显示开关（再次点击可切回）"
         )
 
-    def set_board(self, board, prepared_renderer=None):
-        self.canvas.set_board(board, prepared_renderer)
+    def set_board(self, board, prepared_renderer=None, fit=True):
+        self.canvas.set_board(board, prepared_renderer, fit=fit)
         if prepared_renderer is None:
             self.current_file = ""
         self.board = board
@@ -591,6 +607,15 @@ class MainWindow(QMainWindow):
         self.update_layer_controls(self.layers.currentItem())
         self.filter_layers(self.layer_search.text())
         self.active_layer.blockSignals(False)
+        if str(board.import_report.get("origin", "")).startswith("gerber-rs274x"):
+            # Gerber copper is the image itself: render it solid, not a faint
+            # 25% pour, so artwork reads clearly like the layered BRD view.
+            self.pour_combo.blockSignals(True)
+            self.pour_combo.setCurrentIndex(0)
+            self.pour_combo.blockSignals(False)
+            self.opacity.blockSignals(True)
+            self.opacity.setValue(100)
+            self.opacity.blockSignals(False)
         self.canvas.renderer.set_style(
             pour_mode=self.pour_combo.currentIndex(), opacity=self.opacity.value() / 100
         )
@@ -636,6 +661,17 @@ class MainWindow(QMainWindow):
             board, getattr(prepared_renderer, "edit_document", None)
         )
 
+    def _fit_on_open(self, board):
+        # Re-opening Gerber artwork over an existing board keeps the current
+        # viewport, so comparing layers of the same board at a zoomed-in region
+        # is not reset to the whole panel on every load. First load still fits.
+        if (
+            board.import_report.get("origin") == "gerber-rs274x"
+            and self.board is not None
+        ):
+            return False
+        return True
+
     def open_file(self, path):
         """Synchronous API for scripts/tests; the interactive UI uses start_open."""
         if self.layout_editor.native_worker:
@@ -644,7 +680,8 @@ class MainWindow(QMainWindow):
             return False
         try:
             document = self.layout_editor.registry.load(path, native_brd=True)
-            self.set_board(document.to_board())
+            board = document.to_board()
+            self.set_board(board, fit=self._fit_on_open(board))
             self.layout_editor.bind(self.board, document)
             self.remember_file(path)
         except (BoardError, OSError, RuntimeError) as exc:
@@ -697,7 +734,7 @@ class MainWindow(QMainWindow):
             renderer.close()
             return
         try:
-            self.set_board(board, renderer)
+            self.set_board(board, renderer, fit=self._fit_on_open(board))
             self.remember_file(path)
             self._loaded_ok = True
         except Exception as exc:
@@ -731,10 +768,22 @@ class MainWindow(QMainWindow):
             self,
             "打开 PCB",
             self.settings.value("last_directory", ""),
-            "PCB / 布局工程 (*.brd *.evpcb *.pcb.json *.json *.kicad_pcb);;所有文件 (*)",
+            "PCB / 布局工程 (*.brd *.evpcb *.pcb.json *.json *.kicad_pcb);;"
+            "Gerber 光绘 (*.gbr *.ger *.pho *.art *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gbp *.gml *.drl);;"
+            "所有文件 (*)",
         )
         if path:
             self.start_open(path)
+
+    def choose_gerber_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "打开 Gerber 文件夹（合并为多图层）",
+            self.settings.value("last_directory", ""),
+        )
+        if folder:
+            self.settings.setValue("last_directory", folder)
+            self.start_open(folder)
 
     def change_layer(self, item, column):
         if not self.board or column != 0:
@@ -1069,6 +1118,16 @@ class MainWindow(QMainWindow):
 
     def toggle_snap(self, checked):
         self.canvas.snap_enabled = checked
+        self.canvas.update()
+
+    def set_pin_labels(self, checked):
+        self.canvas.show_pin_labels = bool(checked)
+        self.settings.setValue("pin_labels", bool(checked))
+        self.canvas.update()
+
+    def set_net_labels(self, checked):
+        self.canvas.show_net_labels = bool(checked)
+        self.settings.setValue("net_labels", bool(checked))
         self.canvas.update()
 
     def set_pick_filter(self, mask):

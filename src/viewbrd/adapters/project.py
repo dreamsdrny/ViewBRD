@@ -9,10 +9,11 @@ import tempfile
 from ..design.document import DesignDocument, Placement
 from ..design.features import Via
 from ..domain.errors import BoardError
+from ..domain.limits import MAX_INPUT_BYTES
 from ..importers.board_json import board_from_dict, board_to_dict
 
 SCHEMA = "evan-layout-2"
-MAX_PROJECT_BYTES = 256 * 1024 * 1024
+MAX_PROJECT_BYTES = MAX_INPUT_BYTES
 
 
 def atomic_json(path, data):
@@ -39,7 +40,7 @@ class ProjectAdapter:
     def load(self, path, **kwargs):
         path = Path(path)
         if path.stat().st_size > MAX_PROJECT_BYTES:
-            raise BoardError("工程文件超过 256 MB")
+            raise BoardError("工程文件超过 2 GB")
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
             if (

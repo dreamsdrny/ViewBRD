@@ -7,7 +7,6 @@ compatibility with external editors is NOT established by our parser roundtrip.
 """
 
 from collections import Counter
-from dataclasses import asdict
 import hashlib
 import json
 import math
@@ -18,7 +17,8 @@ import subprocess
 import tempfile
 
 from ..domain.errors import BoardError, ImportCancelled
-from ..importers.allegro import parser_path, PARSER_TIMEOUT_SECONDS
+from ..domain.limits import MAX_INPUT_BYTES, MAX_RAW_BYTES
+from ..importers.allegro import parser_path, parser_timeout_seconds
 from ..importers.allegro_geometry import convert_raw, decode_bytes
 from ..design.features import check_polygon
 from shapely.geometry import Polygon
@@ -38,11 +38,12 @@ def parse_bytes(source, work, stem, cancelled=None):
         import time
 
         start = time.monotonic()
+        timeout = parser_timeout_seconds(len(source))
         try:
             while process.poll() is None:
                 if check():
                     raise ImportCancelled("已取消原生 BRD 写入验证")
-                if time.monotonic() - start > PARSER_TIMEOUT_SECONDS:
+                if time.monotonic() - start > timeout:
                     raise BoardError("BRD 解析验证超时，未发布输出")
                 time.sleep(.02)
         finally:
@@ -52,7 +53,7 @@ def parse_bytes(source, work, stem, cancelled=None):
     if process.returncode:
         message = (work / (stem + ".log")).read_text(encoding="utf-8", errors="replace")[-2000:]
         raise BoardError("独立 BRD 解析/字节映射失败，请更新内置解析器；未调用外部软件。\n" + message)
-    if output_path.stat().st_size > 512 * 1024 * 1024:
+    if output_path.stat().st_size > MAX_RAW_BYTES:
         raise BoardError("原始协议超过内存安全预算，停止保存")
     raw = json.loads(output_path.read_text(encoding="utf-8"))
     if "write_map" not in raw:
@@ -265,8 +266,8 @@ class BinaryEdits:
         if not self.new_records:
             raise BoardError("没有可写入的原生修改")
         total = sum(len(b) for b in self.new_records) + len(self.data)
-        if total > 256 * 1024 * 1024:
-            raise BoardError("写入后 BRD 超过 256 MB")
+        if total > MAX_INPUT_BYTES:
+            raise BoardError("写入后 BRD 超过 2 GB")
         self.u32(20, struct.unpack_from("<I", self.original, 20)[0] + len(self.new_records))
         self.u32(0x138, self.next_key - 1)
         # Verify preserved ranges as slices (not a Python loop over every byte
@@ -279,6 +280,36 @@ class BinaryEdits:
         if self.original[previous:] != self.data[previous:]:
             raise BoardError("检测到未授权的原始字节修改")
         return bytes(self.data) + b"".join(self.new_records)
+
+
+def _same_entity(a, b, tol):
+    """Geometry equality with a micron tolerance.
+
+    The native C++ converter and the reference Python converter agree to within
+    floating-point rounding; a tiny tolerance ignores last-ulp math-library
+    differences while still catching real adapter/version drift.
+    """
+    if (a.kind, a.layer, a.net, a.refdes, a.pin, a.package, a.text, a.shape) != (
+        b.kind, b.layer, b.net, b.refdes, b.pin, b.package, b.text, b.shape
+    ):
+        return False
+    if a.properties != b.properties:
+        return False
+    for field in ("x", "y", "width", "height", "rotation", "drill"):
+        if abs(getattr(a, field) - getattr(b, field)) > tol:
+            return False
+    if len(a.points) != len(b.points) or len(a.holes) != len(b.holes):
+        return False
+    for (ax, ay), (bx, by) in zip(a.points, b.points):
+        if abs(ax - bx) > tol or abs(ay - by) > tol:
+            return False
+    for ra, rb in zip(a.holes, b.holes):
+        if len(ra) != len(rb):
+            return False
+        for (ax, ay), (bx, by) in zip(ra, rb):
+            if abs(ax - bx) > tol or abs(ay - by) > tol:
+                return False
+    return True
 
 
 def build_native_bytes(source, raw, document):
@@ -294,7 +325,9 @@ def build_native_bytes(source, raw, document):
     imported = convert_raw(raw)
     baseline = document.base_board()
     # User visibility/colors may differ; identities and all actual geometry may not.
-    if len(imported.objects) != len(baseline.objects) or any(asdict(a) != asdict(b) for a, b in zip(imported.objects, baseline.objects)):
+    if len(imported.objects) != len(baseline.objects) or not all(
+        _same_entity(a, b, 1e-6) for a, b in zip(imported.objects, baseline.objects)
+    ):
         raise BoardError("工程基准几何与原 BRD 不一致（可能适配版本变化），拒绝按错误来源写入")
     edits = BinaryEdits(source, raw)
     for key, shape in document.overrides.items():
@@ -330,8 +363,8 @@ def save_native_brd(document, filename, *, progress=None, cancelled=None):
         raise BoardError("必须有原始 BRD 文件及内容哈希，不能从显示 JSON/演示板重建完整 BRD")
     if target == source_path or (target.exists() and os.path.samefile(target, source_path)):
         raise BoardError("禁止覆盖原始 BRD，请选择新文件")
-    if source_path.stat().st_size > 256 * 1024 * 1024:
-        raise BoardError("源 BRD 超过 256 MB")
+    if source_path.stat().st_size > MAX_INPUT_BYTES:
+        raise BoardError("源 BRD 超过 2 GB")
     source = source_path.read_bytes()
     digest = hashlib.sha256(source).hexdigest()
     if not document.source_sha256 or digest != document.source_sha256:
